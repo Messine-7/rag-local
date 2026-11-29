@@ -64,10 +64,13 @@ jobs:
 
       - name: Tests dans l'image
         # Conteneur jetable créé à partir de l'image : le groupe « test » de uv.lock y est
-        # ajouté (pytest, httpx), l'image elle-même ne change pas.
+        # ajouté (pytest, httpx), l'image elle-même ne change pas. scripts/ et eval/ : pour
+        # test_eval_script.py (outil d'évaluation, hors de l'image).
         run: |
           docker run --rm --network ci \
             -v "$PWD/tests:/app/tests:ro" \
+            -v "$PWD/scripts:/app/scripts:ro" \
+            -v "$PWD/eval:/app/eval:ro" \
             -e PYTHONDONTWRITEBYTECODE=1 \
             -e TEST_DATABASE_URL=postgresql://rag:test@db:5432/rag_test \
             "$IMAGE:$GITHUB_SHA" \
