@@ -108,7 +108,7 @@ def test_llm_requires_a_token():
 
 def test_settings_defaults():
     settings = load_settings({})
-    assert settings.llm_model == "mistral-small3.2:24b"
+    assert settings.llm_model == "gemma4:12b"
     assert settings.llm_allowed_models == ("mistral-small3.2:24b", "gemma4:12b")
     assert settings.embed_model == "bge-m3"
     assert settings.llm_base_url == "http://ollama:11434/v1"

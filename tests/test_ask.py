@@ -247,7 +247,7 @@ def test_follow_up_is_rewritten_for_the_search(anon_client, world, fake_llm):
     assert "Assistant : D'après le document." in prompt
     assert "Dernière question : Et pour l'autre sujet ?" in prompt
     assert call["temperature"] == 0.0
-    assert call["model"] == "mistral-small3.2:24b"  # même modèle que la réponse
+    assert call["model"] == get_settings().llm_model  # même modèle que la réponse
     # La recherche porte sur la question reformulée (le plein texte classe « salaires » en tête)
     assert second["search_query"] == "Grille des salaires 2026 ?"
     assert second["citations"][0]["filename"] == "salaires.pdf"
@@ -316,7 +316,7 @@ def test_ask_is_logged_without_the_question(anon_client, world, fake_llm, sql):
             "bob",
             {
                 "conversation_id": body["conversation_id"],
-                "model": "mistral-small3.2:24b",
+                "model": get_settings().llm_model,
                 "collections_filter": None,
                 "collections": ["tech"],
                 "document_ids": [document_id],

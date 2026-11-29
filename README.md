@@ -31,7 +31,7 @@ flowchart LR
 | Réseau | Tailscale + `tailscale serve` | aucun port ouvert sur la box, HTTPS automatique |
 | Base | Postgres 17 + pgvector (HNSW) | vecteurs, plein texte et file de jobs dans un seul service à opérer et sauvegarder |
 | Ingestion | worker séparé, PyMuPDF | les PDF sont traités hors de l'API : l'indexation ne ralentit pas les questions |
-| Modèles | Ollama sur GPU : `mistral-small3.2:24b`, `gemma4:12b`, `bge-m3` (embeddings) | l'API passe par l'interface compatible OpenAI : changer de serveur (vLLM) ou de fournisseur ne demande que des variables d'environnement |
+| Modèles | Ollama sur GPU : `gemma4:12b` par défaut, `mistral-small3.2:24b` sur demande (champ `model`), `bge-m3` (embeddings) ; choix sur le jeu d'évaluation (voir « Qualité des réponses ») | l'API passe par l'interface compatible OpenAI : changer de serveur (vLLM) ou de fournisseur ne demande que des variables d'environnement |
 | CI | GitHub Actions | lint (ruff), puis une seule image construite, testée (pytest, démarrage) et publiée |
 | CD | déploiement « pull » | le repo est public : aucun code venu de GitHub ne s'exécute sur la machine hôte, elle récupère seulement l'image validée par la CI, et revient seule à la version précédente si la nouvelle ne démarre pas |
 

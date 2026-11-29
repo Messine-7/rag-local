@@ -53,7 +53,9 @@ class Settings:
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
-    model = env.get("LLM_MODEL", "mistral-small3.2:24b")
+    # gemma4:12b par défaut (évaluation du 2026-11-26) : réponses aussi justes que mistral,
+    # deux fois plus rapide, moitié moins de VRAM
+    model = env.get("LLM_MODEL", "gemma4:12b")
     allowed = [
         name.strip()
         for name in env.get("LLM_ALLOWED_MODELS", "mistral-small3.2:24b,gemma4:12b").split(",")
