@@ -184,6 +184,43 @@ GET /admin/access-log?document_id=12           # qui a interrogé le document 12
 GET /admin/access-log?before_id=<plus petit id reçu>   # page suivante
 ```
 
+## Base métier (Text-to-SQL, phase 6)
+
+Le LLM génère du SQL sur une **autre base** du même serveur Postgres (`metier`), séparée de
+celle du RAG ([app/metier.py](api/app/metier.py)). Données de démonstration :
+[Chinook](https://github.com/lerocha/chinook-database) v1.4.5 (licence MIT), un disquaire en
+ligne en 11 tables : catalogue (`artist`, `album`, `track`, `genre`…), ventes (`customer`,
+`invoice`, `invoice_line`) et RH (`employee`). Tables et colonnes sont décrites en français
+([chinook_comments.sql](api/app/chinook_comments.sql)) : c'est ce que le LLM voit du schéma.
+
+```bash
+bash deploy/compose.sh exec api python -m app.admin load-chinook   # crée la base et la charge
+bash deploy/compose.sh exec api python -m app.admin metier-roles   # après ajout de tables
+```
+
+Le script officiel est téléchargé et vérifié (SHA-256 figé) ; `--file` charge une copie
+locale du même script, `--replace` recrée une base qui contient déjà des tables. Pour une
+autre base : créer ses tables dans le schéma `public` de `metier`, puis `metier-roles`.
+
+**Droits appliqués par Postgres**, pas par le prompt ni par le code :
+
+- un rôle par table, `metier_t_<table>`, qui n'a que `SELECT` sur sa table ;
+- l'API se connecte avec `metier_query`, qui n'a **aucun droit sur les tables** : seulement
+  le droit d'accorder les rôles de tables (option `ADMIN`) et de créer des rôles ;
+- pour chaque requête, dans une transaction : création d'un **rôle jetable**, qui reçoit les
+  rôles des tables autorisées pour l'utilisateur ; `SET LOCAL ROLE` vers lui ; transaction
+  en lecture seule, `statement_timeout` ; exécution (une seule instruction) ; `ROLLBACK`.
+  `CREATE ROLE` et `GRANT` sont annulés avec la transaction : rien ne reste en base.
+
+Une table interdite donne « permission denied », même cachée dans une chaîne
+(`query_to_xml('SELECT * FROM employee', …)`), et toute écriture est refusée. Chaque
+requête sera inscrite au journal d'accès **avant son exécution** (action `sql`, migration
+008 : rôle jetable et tables accordées), par la route de questions SQL (phase 6.3).
+
+`METIER_DB_PASSWORD` (`.env`) : mot de passe de `metier_query`, reposé à chaque démarrage de
+l'API ; absent sur la machine hôte, le Text-to-SQL est indisponible. `SQL_MAX_ROWS` (200) et
+`SQL_TIMEOUT_MS` (5000) bornent chaque requête.
+
 ## Consulter la base (DBeaver)
 
 Sur la machine hôte, Postgres est publié sur `127.0.0.1:5433` seulement, et relayé dans le
@@ -201,6 +238,11 @@ tailscale serve --bg --tcp=5433 tcp://127.0.0.1:5433    # Windows, PowerShell
 
 DBeaver : hôte `<machine-hôte>.<tailnet>.ts.net`, port `5433`, base `rag`, utilisateur
 `dbeaver`. Relancer `create-db-reader` sur le même nom change son mot de passe.
+
+Le même compte lit toute la base métier `metier`, toujours sans rien écrire : `load-chinook`
+et `metier-roles` donnent à `rag_readonly` la connexion et tous les rôles `metier_t_<table>`.
+Pour voir les deux bases sous une seule connexion : *Modifier la connexion* → onglet
+*PostgreSQL* → cocher *Afficher toutes les bases de données* (*Show all databases*).
 
 ## Ingestion des PDF
 

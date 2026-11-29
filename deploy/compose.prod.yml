@@ -10,10 +10,17 @@ services:
       # (lettres et chiffres). La base est joignable depuis le tailnet (port 5433).
       API_DB_PASSWORD: ${API_DB_PASSWORD:?API_DB_PASSWORD manquant dans .env}
       API_DATABASE_URL: postgresql://rag_api:${API_DB_PASSWORD:?API_DB_PASSWORD manquant dans .env}@db:5432/rag
+      # Base métier (phase 6) : pas de mot de passe par défaut non plus. Absent de .env : le
+      # rôle metier_query reste sans connexion (Text-to-SQL indisponible), le reste marche.
+      METIER_DB_PASSWORD: ${METIER_DB_PASSWORD:-}
+      METIER_DATABASE_URL: postgresql://metier_query:${METIER_DB_PASSWORD:-}@db:5432/metier
 
   worker:
     build: !reset null
     image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER manquant}/rag-local-api:${APP_VERSION:?APP_VERSION manquant}
+    environment:
+      METIER_DB_PASSWORD: ${METIER_DB_PASSWORD:-}
+      METIER_DATABASE_URL: postgresql://metier_query:${METIER_DB_PASSWORD:-}@db:5432/metier
 
   db:
     # Localhost seulement, relayé dans le tailnet par « tailscale serve » pour un client SQL

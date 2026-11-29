@@ -50,6 +50,12 @@ class Settings:
     # Vide : le modèle de la réponse (pas de changement de modèle dans la VRAM)
     ask_rewrite_model: str = ""
     ask_rewrite_max_tokens: int = 200
+    # Phase 6.1 : base métier (Text-to-SQL), interrogée par le rôle metier_query (app.metier).
+    # Vide : pas de base métier. Son nom de base sert aussi au propriétaire (app.admin).
+    metier_database_url: str = ""
+    metier_db_password: str = ""  # posé sur metier_query au démarrage de l'API
+    sql_max_rows: int = 200  # lignes gardées d'un résultat
+    sql_timeout_ms: int = 5000  # au-delà, Postgres annule la requête
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -91,6 +97,10 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         ask_rewrite=env.get("ASK_REWRITE", "true").strip().lower() not in ("0", "false", "no"),
         ask_rewrite_model=env.get("ASK_REWRITE_MODEL", ""),
         ask_rewrite_max_tokens=int(env.get("ASK_REWRITE_MAX_TOKENS", "200")),
+        metier_database_url=env.get("METIER_DATABASE_URL", ""),
+        metier_db_password=env.get("METIER_DB_PASSWORD", ""),
+        sql_max_rows=int(env.get("SQL_MAX_ROWS", "200")),
+        sql_timeout_ms=int(env.get("SQL_TIMEOUT_MS", "5000")),
     )
 
 

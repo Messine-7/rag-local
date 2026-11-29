@@ -14,6 +14,13 @@ n'utilise qu'une clé API (créée ensuite par un administrateur avec create-api
 create-db-reader : compte Postgres en lecture seule (rôle rag_readonly), pour un client SQL ;
 relancé sur un compte existant, il en change le mot de passe.
 
+Base métier (phase 6, app.metier), nommée par METIER_DATABASE_URL :
+  bash deploy/compose.sh exec api python -m app.admin load-chinook
+  bash deploy/compose.sh exec api python -m app.admin metier-roles
+load-chinook crée la base et y charge Chinook (données de démonstration, script officiel
+téléchargé et vérifié ; --file : copie locale du même script ; --replace : recrée une base
+qui contient déjà des tables). metier-roles crée les rôles des tables ajoutées depuis.
+
 Chaque commande qui modifie quelque chose est inscrite au journal d'accès (action « admin »,
 "via": "cli", sans utilisateur : la ligne de commande n'a pas de jeton).
 """
@@ -23,14 +30,24 @@ import asyncio
 import getpass
 import re
 import sys
+from pathlib import Path
 
 import psycopg
 from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
 
 from app.audit import record
 from app.auth import UserExists, create_user, hash_password, issue_token
 from app.config import get_settings
 from app.db import migrate
+from app.metier import (
+    TABLE_ROLE_PREFIX,
+    business_tables,
+    fetch_chinook,
+    load_chinook,
+    owner_url,
+    setup_roles,
+)
 
 # Nom d'un rôle Postgres créé par create-db-reader (pas de guillemets ni de majuscules)
 USERNAME_RE = re.compile(r"[a-z][a-z0-9_]{1,62}")
@@ -55,12 +72,64 @@ async def user_id(conn: psycopg.AsyncConnection, username: str) -> int:
     return row[0]
 
 
+async def prepare_metier_database(
+    conn: psycopg.AsyncConnection, target: str, *, replace: bool
+) -> None:
+    """Crée la base métier si besoin. conn : propriétaire, base du RAG, en autocommit
+    (CREATE DATABASE ne s'exécute pas dans une transaction)."""
+    dbname = str(conninfo_to_dict(target)["dbname"])
+    cur = await conn.execute("SELECT FROM pg_database WHERE datname = %s", (dbname,))
+    if await cur.fetchone() is not None:
+        async with await psycopg.AsyncConnection.connect(target) as metier:
+            tables = await business_tables(metier)
+        if tables and not replace:
+            sys.exit(
+                f"la base {dbname} contient déjà {len(tables)} tables"
+                " (--replace pour la recréer, metier-roles pour ses rôles)"
+            )
+        if not tables:
+            return
+        await conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(dbname)))
+    await conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(dbname)))
+
+
+async def run_metier(conn: psycopg.AsyncConnection, args: argparse.Namespace) -> dict:
+    """load-chinook et metier-roles ; renvoie le détail du journal d'accès."""
+    settings = get_settings()
+    if not settings.metier_database_url:
+        sys.exit("METIER_DATABASE_URL manquant")
+    target = owner_url(settings.database_url, settings.metier_database_url)
+    dbname = str(conninfo_to_dict(target)["dbname"])
+    if dbname == conn.info.dbname:  # --replace effacerait la base du RAG
+        sys.exit(f"la base métier doit être distincte de celle du RAG ({dbname})")
+    script = ""
+    if args.command == "load-chinook":
+        try:
+            script = fetch_chinook(args.file)  # avant de toucher à la base
+        except (OSError, ValueError) as exc:
+            sys.exit(f"script Chinook indisponible : {exc}")
+        await prepare_metier_database(conn, target, replace=args.replace)
+    async with await psycopg.AsyncConnection.connect(target) as metier:
+        if args.command == "load-chinook":
+            tables = await load_chinook(metier, script)
+        else:
+            tables = await setup_roles(metier)
+            await metier.commit()
+    print(f"base {dbname} : {len(tables)} tables, un rôle {TABLE_ROLE_PREFIX}<table> chacune")
+    print("  " + ", ".join(tables))
+    return {"op": args.command, "database": dbname, "tables": tables, "via": "cli"}
+
+
 async def run(args: argparse.Namespace) -> None:
     url = get_settings().database_url
     if not url:
         sys.exit("DATABASE_URL manquant")
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
         await migrate(conn)
+        if args.command in ("load-chinook", "metier-roles"):
+            detail = await run_metier(conn, args)
+            await record(conn, "admin", user_id=None, detail=detail)
+            return
         if args.command == "create-user":
             password = None if args.no_password else ask_password()
             try:
@@ -158,6 +227,10 @@ def main() -> None:
         help="compte Postgres en lecture seule (DBeaver), ou nouveau mot de passe",
     )
     reader.add_argument("username")
+    chinook = sub.add_parser("load-chinook", help="crée la base métier et y charge Chinook")
+    chinook.add_argument("--file", type=Path, help="copie locale de Chinook_PostgreSql.sql")
+    chinook.add_argument("--replace", action="store_true", help="recrée une base non vide")
+    sub.add_parser("metier-roles", help="crée les rôles des tables de la base métier")
     args = parser.parse_args()
     args.username = getattr(args, "username", "").strip().lower() or None
     asyncio.run(run(args))

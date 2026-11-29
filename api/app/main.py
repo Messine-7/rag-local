@@ -10,6 +10,7 @@ from psycopg_pool import AsyncConnectionPool
 from app.auth import admin_user, current_user
 from app.config import get_settings
 from app.db import check_api_connection, migrate, set_api_password
+from app.metier import set_query_password
 from app.routes_admin import router as admin_router
 from app.routes_ask import router as ask_router
 from app.routes_auth import router as auth_router
@@ -35,6 +36,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with await psycopg.AsyncConnection.connect(settings.database_url) as owner:
         await migrate(owner)
         await set_api_password(owner, settings.api_db_password)
+        if settings.metier_db_password:  # base métier (phase 6) : facultative
+            await set_query_password(owner, settings.metier_db_password)
         await owner.commit()
 
     pool = AsyncConnectionPool(settings.api_database_url, min_size=1, max_size=10, open=False)
