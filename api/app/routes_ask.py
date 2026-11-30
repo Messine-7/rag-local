@@ -27,11 +27,17 @@ la requête : ASK_DEFAULT_MODE (rag par défaut).
   token {"text"}                                            morceaux de la réponse
   done  {"message_id", "prompt_tokens", "completion_tokens", "latency_ms"}
   error {"detail"}                                          le modèle a échoué en route
+                                                            (ou "status" : 404, 503…)
+Avant meta, tant que la question attend sa place dans la file du serveur de modèles
+(phase 7.2, app.llm_queue) :
+  queued {"position", "wait_s"}                             à chaque changement de position
+File pleine (LLM_MAX_QUEUE) : 503 tout de suite, avec Retry-After.
 stream=false : une seule réponse JSON, quand tout est fini (scripts, tests).
 """
 
 import dataclasses
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -43,7 +49,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.audit import Audit, Auditor
+from app.audit import Auditor, client_address
 from app.auth import Caller, CallerDB, CurrentCaller, caller_connection
 from app.config import Settings, get_settings
 from app.conversations import (
@@ -60,6 +66,7 @@ from app.conversations import (
     list_conversations,
 )
 from app.llm import LLMClient, LLMError, Usage, get_llm
+from app.llm_queue import LLMQueue, QueueFull
 from app.metier import (
     BusinessTable,
     MetierUnavailable,
@@ -89,7 +96,10 @@ from app.text_to_sql import (
     validate,
 )
 
+log = logging.getLogger(__name__)
 router = APIRouter(tags=["questions"])
+# Pendant l'attente dans la file : nouvelle position envoyée au plus toutes les secondes
+QUEUE_UPDATE_S = 1.0
 
 LLM = Annotated[LLMClient, Depends(get_llm)]
 Config = Annotated[Settings, Depends(get_settings)]
@@ -206,6 +216,33 @@ class Plan:
     unanswerable: bool = False  # sql : aucune table, ou le modèle a répondu IMPOSSIBLE
 
 
+@dataclass
+class AskContext:
+    """Ce que la question connaît avant d'avoir sa place dans la file (aucune connexion)."""
+
+    req: AskRequest
+    caller: Caller
+    client: str | None
+    llm: LLMClient
+    settings: Settings
+    model: str
+    pool: Any
+    start: float
+
+    def auditor(self, conn: psycopg.AsyncConnection) -> Auditor:
+        return Auditor(conn, self.caller.user.id, self.caller.token_id, self.client)
+
+
+@dataclass
+class Prepared:
+    """Après la préparation : conversation, mode effectif, aiguillage, plan de la réponse."""
+
+    conversation_id: int
+    mode: str
+    route: dict[str, Any] | None
+    plan: Plan
+
+
 @router.post(
     "/ask",
     responses={
@@ -214,25 +251,144 @@ class Plan:
             "content": {"text/event-stream": {}},
         },
         404: {"description": "conversation inconnue"},
-        503: {"description": "serveur de modèles ou base métier indisponible"},
+        503: {
+            "description": "file d'attente pleine (Retry-After), serveur de modèles ou base"
+            " métier indisponible"
+        },
     },
 )
 async def ask(
     req: AskRequest,
     request: Request,
-    conn: CallerDB,
     caller: CurrentCaller,
     llm: LLM,
     settings: Config,
-    audit: Audit,
 ) -> Any:
     """Pose une question sur les documents accessibles (réponse avec citations [n]), ou sur
-    les tables autorisées de la base métier (mode sql : requête et résultat joints)."""
-    start = time.perf_counter()
+    les tables autorisées de la base métier (mode sql : requête et résultat joints).
+
+    Les questions passent par la file d'attente du serveur de modèles (app.llm_queue) :
+    avant d'avoir sa place, une question n'occupe aucune connexion à la base."""
     model = req.model or settings.llm_model
     if model not in settings.llm_allowed_models:
         raise HTTPException(status_code=400, detail=f"modèle non autorisé : {model}")
+    pool = request.app.state.pool
+    if req.conversation_id is not None:  # 404 tout de suite, sans attendre dans la file
+        async with caller_connection(pool, caller.token_hash) as conn:
+            try:
+                await get_conversation(conn, req.conversation_id)
+            except UnknownConversation as exc:
+                raise HTTPException(status_code=404, detail="conversation inconnue") from exc
+    queue: LLMQueue = request.app.state.llm_queue
+    try:
+        queue.check()
+    except QueueFull as exc:
+        log.warning("file pleine : %d en cours, %d en attente", queue.active, queue.waiting)
+        raise HTTPException(
+            status_code=503, detail=str(exc), headers={"Retry-After": str(exc.retry_after)}
+        ) from exc
+    ctx = AskContext(
+        req, caller, client_address(request), llm, settings, model, pool, time.perf_counter()
+    )
 
+    if not req.stream:
+        async with queue.turn():
+            # Préparation, réponse et enregistrement dans une même transaction
+            async with caller_connection(pool, caller.token_hash) as conn:
+                prepared = await _prepare(ctx, conn)
+                text, usage = await _complete(ctx, prepared)
+                message_id, latency_ms = await _save(ctx, prepared, conn, text, usage)
+        plan = prepared.plan
+        return AskResponse(
+            conversation_id=prepared.conversation_id,
+            message_id=message_id,
+            answer=text,
+            model=model,
+            mode=prepared.mode,
+            route=RouteOut(**prepared.route) if prepared.route else None,
+            search_query=plan.search_query,
+            citations=[Citation(**c) for c in plan.citations],
+            sql=SqlResult(**plan.sql) if plan.sql else None,
+            prompt_tokens=usage.prompt_tokens,
+            completion_tokens=usage.completion_tokens,
+            latency_ms=latency_ms,
+        )
+
+    return StreamingResponse(
+        _events(ctx, queue),
+        media_type="text/event-stream",
+        # Ni cache ni mise en mémoire tampon par un proxy : chaque mot part tout de suite
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _events(ctx: AskContext, queue: LLMQueue) -> AsyncIterator[str]:
+    """Flux SSE : position dans la file tant qu'il faut attendre, puis la réponse. La place
+    est rendue à la fin, même si le client se déconnecte."""
+    ticket = queue.join()
+    try:
+        shown = None
+        while not ticket.granted:
+            position = queue.position(ticket)
+            if position != shown:
+                yield _sse(
+                    "queued",
+                    {"position": position, "wait_s": round(queue.estimate(position), 1)},
+                )
+                shown = position
+            await ticket.wait(timeout=QUEUE_UPDATE_S)
+        try:
+            # Transaction validée avant la réponse : question et journal d'accès enregistrés
+            async with caller_connection(ctx.pool, ctx.caller.token_hash) as conn:
+                prepared = await _prepare(ctx, conn)
+        except HTTPException as exc:
+            yield _sse("error", {"detail": exc.detail, "status": exc.status_code})
+            return
+        plan = prepared.plan
+        yield _sse(
+            "meta",
+            {
+                "conversation_id": prepared.conversation_id,
+                "model": ctx.model,
+                "mode": prepared.mode,
+                "route": prepared.route,
+                "search_query": plan.search_query,
+                "citations": plan.citations,
+                "sql": plan.sql,
+            },
+        )
+        parts: list[str] = []
+        usage = Usage(0, 0)
+        try:
+            async for part in _answer(ctx, plan):
+                if isinstance(part, Usage):
+                    usage = _add(plan.usage, part)
+                else:
+                    parts.append(part)
+                    yield _sse("token", {"text": part})
+        except LLMError as exc:
+            yield _sse("error", {"detail": f"serveur de modèles indisponible : {exc}"})
+            return
+        async with caller_connection(ctx.pool, ctx.caller.token_hash) as conn:
+            message_id, latency_ms = await _save(ctx, prepared, conn, "".join(parts), usage)
+        yield _sse(
+            "done",
+            {
+                "message_id": message_id,
+                "prompt_tokens": usage.prompt_tokens,
+                "completion_tokens": usage.completion_tokens,
+                "latency_ms": latency_ms,
+            },
+        )
+    finally:
+        queue.leave(ticket)
+
+
+async def _prepare(ctx: AskContext, conn: psycopg.AsyncConnection) -> Prepared:
+    """Conversation, aiguillage (mode auto), recherche ou SQL : tout ce qui précède la
+    réponse. HTTPException en cas d'échec (conversation inconnue, service indisponible)."""
+    req, settings = ctx.req, ctx.settings
+    audit = ctx.auditor(conn)
     # 1. Conversation et historique (avant d'y ajouter la question)
     if req.conversation_id is not None:
         try:
@@ -241,15 +397,14 @@ async def ask(
             raise HTTPException(status_code=404, detail="conversation inconnue") from exc
         history = await get_messages(conn, conversation_id, last=settings.ask_history_messages)
     else:
-        conversation_id = await create_conversation(conn, caller.user.id, req.question.strip())
+        conversation_id = await create_conversation(conn, ctx.caller.user.id, req.question.strip())
         history = []
 
-    pool = request.app.state.pool
     mode = req.mode or settings.ask_default_mode
     route: dict[str, Any] | None = None
     spent = Usage(0, 0)  # aiguillage, et SQL abandonné lors d'un repli
     if mode == "auto":
-        choice = await _route(req, history, model, conn, caller, llm, settings)
+        choice = await _route(req, history, ctx.model, conn, ctx.caller, ctx.llm, settings)
         mode = choice.route
         route = {"chosen": choice.route, "reason": choice.reason, "fallback": False}
         spent = Usage(choice.prompt_tokens, choice.completion_tokens)
@@ -259,13 +414,13 @@ async def ask(
             req.question,
             history,
             conversation_id,
-            model,
+            ctx.model,
             conn,
-            caller,
+            ctx.caller,
             audit,
-            llm,
+            ctx.llm,
             settings,
-            pool,
+            ctx.pool,
             route=route,
         )
         if route is not None and plan.unanswerable:
@@ -278,127 +433,68 @@ async def ask(
             await add_message(conn, conversation_id, "user", req.question)
     if plan is None:
         plan = await _plan_rag(
-            req, history, conversation_id, model, conn, llm, settings, audit, route=route
+            req, history, conversation_id, ctx.model, conn, ctx.llm, settings, audit, route=route
         )
     plan.usage = _add(plan.usage, spent)
     if spent.prompt_tokens:
         plan.model_called = True
-    # La transaction de la requête est validée ici, avant la réponse (Depends scope="function") :
-    # la réponse du modèle est enregistrée ensuite, sur une autre connexion.
+    return Prepared(conversation_id, mode, route, plan)
 
-    async def answer() -> AsyncIterator[str | Usage]:
-        if plan.messages is None:  # pas d'appel au modèle, pas d'invention possible
-            yield plan.fixed_answer or ""
-            yield Usage(0, 0)
-            return
-        async for part in llm.stream_chat(
-            plan.messages,
-            model=model,
-            max_tokens=settings.ask_max_tokens,
-            temperature=settings.ask_temperature,
-            reasoning_effort=settings.ask_reasoning_effort or None,
-        ):
-            yield part
 
-    def total(usage: Usage) -> Usage:
-        return Usage(
-            plan.usage.prompt_tokens + usage.prompt_tokens,
-            plan.usage.completion_tokens + usage.completion_tokens,
-        )
+async def _answer(ctx: AskContext, plan: Plan) -> AsyncIterator[str | Usage]:
+    """Morceaux de la réponse, puis les tokens de l'appel."""
+    if plan.messages is None:  # pas d'appel au modèle, pas d'invention possible
+        yield plan.fixed_answer or ""
+        yield Usage(0, 0)
+        return
+    settings = ctx.settings
+    async for part in ctx.llm.stream_chat(
+        plan.messages,
+        model=ctx.model,
+        max_tokens=settings.ask_max_tokens,
+        temperature=settings.ask_temperature,
+        reasoning_effort=settings.ask_reasoning_effort or None,
+    ):
+        yield part
 
-    async def save_on(target: psycopg.AsyncConnection, text: str, usage: Usage) -> tuple[int, int]:
-        latency_ms = round((time.perf_counter() - start) * 1000)
-        message_id = await add_message(
-            target,
-            conversation_id,
-            "assistant",
-            text,
-            model=model if plan.model_called or plan.messages is not None else None,
-            citations=plan.citations if mode == "rag" else None,
-            prompt_tokens=usage.prompt_tokens,
-            completion_tokens=usage.completion_tokens,
-            latency_ms=latency_ms,
-            sql=plan.sql,
-        )
-        return message_id, latency_ms
 
-    async def save(text: str, usage: Usage) -> tuple[int, int]:
-        """Après la fin de la requête (streaming) : sur une nouvelle connexion, la transaction
-        de la requête étant déjà validée."""
-        async with caller_connection(pool, caller.token_hash) as save_conn:
-            return await save_on(save_conn, text, usage)
+async def _complete(ctx: AskContext, prepared: Prepared) -> tuple[str, Usage]:
+    """Réponse en un bloc (stream=false) ; 503 si le modèle échoue."""
+    parts: list[str] = []
+    usage = Usage(0, 0)
+    try:
+        async for part in _answer(ctx, prepared.plan):
+            if isinstance(part, Usage):
+                usage = _add(prepared.plan.usage, part)
+            else:
+                parts.append(part)
+    except LLMError as exc:
+        raise _unavailable(exc) from exc
+    return "".join(parts), usage
 
-    if not req.stream:
-        parts: list[str] = []
-        usage = Usage(0, 0)
-        try:
-            async for part in answer():
-                if isinstance(part, Usage):
-                    usage = total(part)
-                else:
-                    parts.append(part)
-        except LLMError as exc:
-            raise _unavailable(exc) from exc
-        text = "".join(parts)
-        # Encore dans la requête : même connexion et même transaction que la question
-        message_id, latency_ms = await save_on(conn, text, usage)
-        return AskResponse(
-            conversation_id=conversation_id,
-            message_id=message_id,
-            answer=text,
-            model=model,
-            mode=mode,
-            route=RouteOut(**route) if route else None,
-            search_query=plan.search_query,
-            citations=[Citation(**c) for c in plan.citations],
-            sql=SqlResult(**plan.sql) if plan.sql else None,
-            prompt_tokens=usage.prompt_tokens,
-            completion_tokens=usage.completion_tokens,
-            latency_ms=latency_ms,
-        )
 
-    async def events() -> AsyncIterator[str]:
-        yield _sse(
-            "meta",
-            {
-                "conversation_id": conversation_id,
-                "model": model,
-                "mode": mode,
-                "route": route,
-                "search_query": plan.search_query,
-                "citations": plan.citations,
-                "sql": plan.sql,
-            },
-        )
-        parts: list[str] = []
-        usage = Usage(0, 0)
-        try:
-            async for part in answer():
-                if isinstance(part, Usage):
-                    usage = total(part)
-                else:
-                    parts.append(part)
-                    yield _sse("token", {"text": part})
-        except LLMError as exc:
-            yield _sse("error", {"detail": f"serveur de modèles indisponible : {exc}"})
-            return
-        message_id, latency_ms = await save("".join(parts), usage)
-        yield _sse(
-            "done",
-            {
-                "message_id": message_id,
-                "prompt_tokens": usage.prompt_tokens,
-                "completion_tokens": usage.completion_tokens,
-                "latency_ms": latency_ms,
-            },
-        )
-
-    return StreamingResponse(
-        events(),
-        media_type="text/event-stream",
-        # Ni cache ni mise en mémoire tampon par un proxy : chaque mot part tout de suite
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+async def _save(
+    ctx: AskContext,
+    prepared: Prepared,
+    conn: psycopg.AsyncConnection,
+    text: str,
+    usage: Usage,
+) -> tuple[int, int]:
+    plan = prepared.plan
+    latency_ms = round((time.perf_counter() - ctx.start) * 1000)
+    message_id = await add_message(
+        conn,
+        prepared.conversation_id,
+        "assistant",
+        text,
+        model=ctx.model if plan.model_called or plan.messages is not None else None,
+        citations=plan.citations if prepared.mode == "rag" else None,
+        prompt_tokens=usage.prompt_tokens,
+        completion_tokens=usage.completion_tokens,
+        latency_ms=latency_ms,
+        sql=plan.sql,
     )
+    return message_id, latency_ms
 
 
 async def _plan_rag(

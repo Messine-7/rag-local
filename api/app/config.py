@@ -63,6 +63,9 @@ class Settings:
     # Phase 6.5 : mode de POST /ask quand la requête n'en donne pas (rag, sql ou auto).
     # rag tant que l'aiguillage automatique n'est pas jugé assez fiable.
     ask_default_mode: str = "rag"
+    # Phase 7.2 : file d'attente devant le serveur de modèles (app.llm_queue)
+    llm_max_concurrent: int = 4  # questions traitées à la fois : comme OLLAMA_NUM_PARALLEL
+    llm_max_queue: int = 30  # questions en attente au plus ; au-delà, 503 et Retry-After
 
 
 def _mode(value: str) -> str:
@@ -119,6 +122,8 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         sql_max_tokens=int(env.get("SQL_MAX_TOKENS", "800")),
         sql_prompt_rows=int(env.get("SQL_PROMPT_ROWS", "50")),
         ask_default_mode=_mode(env.get("ASK_DEFAULT_MODE", "rag")),
+        llm_max_concurrent=max(1, int(env.get("LLM_MAX_CONCURRENT", "4"))),
+        llm_max_queue=max(0, int(env.get("LLM_MAX_QUEUE", "30"))),
     )
 
 

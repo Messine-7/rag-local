@@ -10,6 +10,7 @@ from psycopg_pool import AsyncConnectionPool
 from app.auth import admin_user, current_user
 from app.config import get_settings
 from app.db import check_api_connection, migrate, set_api_password
+from app.llm_queue import LLMQueue
 from app.metier import set_query_password
 from app.routes_admin import router as admin_router
 from app.routes_ask import router as ask_router
@@ -46,6 +47,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with pool.connection() as conn:
             await check_api_connection(conn)
         app.state.pool = pool
+        # File d'attente des questions devant le serveur de modèles (phase 7.2)
+        app.state.llm_queue = LLMQueue(settings.llm_max_concurrent, settings.llm_max_queue)
         yield
     finally:
         await pool.close()

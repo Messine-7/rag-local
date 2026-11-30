@@ -281,7 +281,8 @@ conversation (une question de suivi garde la source de la précédente).
 - La réponse et l'évènement `meta` contiennent `route` (`chosen`, `reason`, `fallback`),
   aussi inscrit au journal d'accès (actions `ask` et `sql`) ; `mode` y est le mode effectif.
 
-Sans `mode` dans la requête : `ASK_DEFAULT_MODE` (`rag` par défaut ; `sql` ou `auto`).
+Sans `mode` dans la requête : `ASK_DEFAULT_MODE` (`rag` par défaut ; `sql` ou `auto`),
+dans `.env`, puis redémarrer l'API.
 Les deux sources dans une même réponse ne sont pas prévues : l'une ou l'autre.
 
 [scripts/eval_route.py](scripts/eval_route.py) mesure l'aiguillage par `POST /ask/route`
@@ -492,6 +493,35 @@ Sans `reasoning_effort: "none"`, gemma4 n'écrit aucun mot : ses 256 tokens part
 raisonnement invisible (c'est ce qu'a mesuré, à tort, le benchmark du 2026-11-18). Au-delà de
 4 requêtes simultanées, le débit plafonne (`NUM_PARALLEL`) et les suivantes attendent leur
 tour sans rien recevoir : 4 à 8 s avant le premier mot.
+
+### Charge et file d'attente
+
+[scripts/load_ask.py](scripts/load_ask.py) simule N utilisateurs qui posent chacun
+plusieurs questions à la suite à `POST /ask`, en streaming, et mesure le temps avant la
+recherche, avant le premier mot, la durée totale, la vitesse d'écriture d'une réponse, le
+débit et les erreurs. Chaque question ajoute une ligne au journal d'accès.
+
+```bash
+RAG_TOKEN=rag_k_... uv run scripts/load_ask.py --url https://<machine-hôte> --users 1 5 10 20
+```
+
+Premier test (2026-11-30, [docs/benchmarks/2026-11-30-charge-ask.md](docs/benchmarks/2026-11-30-charge-ask.md)) :
+aucune erreur jusqu'à 20 utilisateurs, recherche en 0,1 s, GPU plafonné vers 45 questions
+par minute ; à 20 utilisateurs, 20 s d'attente silencieuse avant le premier mot.
+
+Depuis, l'API tient sa propre **file d'attente** devant le serveur de modèles
+([app/llm_queue.py](api/app/llm_queue.py)) :
+
+- `LLM_MAX_CONCURRENT` questions à la fois (par défaut `OLLAMA_NUM_PARALLEL`, 4) ; une
+  place par question, de l'aiguillage à la fin de la réponse ;
+- les suivantes attendent dans l'ordre d'arrivée, **sans connexion à la base**, et
+  reçoivent l'évènement SSE `queued` (`position`, `wait_s` estimé), à chaque changement ;
+- au-delà de `LLM_MAX_QUEUE` questions en attente (30) : 503 tout de suite, avec
+  `Retry-After` ;
+- la place est rendue à la fin de la réponse, en cas d'erreur, ou si le client part.
+
+La file ne fait pas aller plus vite (le GPU reste le plafond) : elle rend l'attente
+visible et bornée. Elle vit dans le processus de l'API (un seul processus uvicorn).
 
 ### Qualité des réponses
 

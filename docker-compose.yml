@@ -31,6 +31,15 @@ services:
       # Lettres et chiffres seulement : repris tel quel dans l'URL.
       API_DB_PASSWORD: ${API_DB_PASSWORD:-ragapidev}
       API_DATABASE_URL: postgresql://rag_api:${API_DB_PASSWORD:-ragapidev}@db:5432/rag
+      # Mode de POST /ask sans mode précisé : rag, sql ou auto (phase 6.5)
+      ASK_DEFAULT_MODE: ${ASK_DEFAULT_MODE:-rag}
+      # Base métier : lignes gardées et durée maximale d'une requête (phase 6)
+      SQL_MAX_ROWS: ${SQL_MAX_ROWS:-200}
+      SQL_TIMEOUT_MS: ${SQL_TIMEOUT_MS:-5000}
+      # File d'attente devant le serveur de modèles (phase 7.2) : autant de questions à la
+      # fois qu'Ollama en traite (OLLAMA_NUM_PARALLEL), au-delà de LLM_MAX_QUEUE en attente : 503
+      LLM_MAX_CONCURRENT: ${LLM_MAX_CONCURRENT:-${OLLAMA_NUM_PARALLEL:-4}}
+      LLM_MAX_QUEUE: ${LLM_MAX_QUEUE:-30}
     volumes:
       - uploads:/data/uploads # PDF reçus, lus ensuite par le worker
     depends_on:
