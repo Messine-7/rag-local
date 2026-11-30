@@ -494,6 +494,28 @@ recalculées avec le fichier de questions actuel, verdicts du juge conservés). 
 sinon). Juge vérifié sur 7 cas types (correct, partiel, faux, refus) : 7/7 avec chacun des
 deux modèles. Garder le même juge pour comparer des modèles.
 
+### Qualité du SQL généré
+
+[scripts/eval_sql.py](scripts/eval_sql.py) pose les questions de
+[eval/sql_questions.toml](eval/sql_questions.toml) en `mode: "sql"`, pour chaque modèle, et
+juge la requête **sur son résultat** (pas sur son texte) : il le compare au résultat de la
+requête de référence. Chaque ligne attendue doit se retrouver dans une ligne obtenue
+(colonnes en plus et noms concaténés acceptés, nombres arrondis à 0,1), dans l'ordre si
+`ordered = true`. Verdicts : `correct`, `inclus` (lignes en plus), `faux`, `erreur` (pas de
+requête valable), `refus` (« je ne peux pas » alors que la base le permet) ; pour les
+questions hors base, le refus est la bonne réponse. Pas de modèle juge.
+
+```bash
+RAG_TOKEN=rag_k_... python scripts/eval_sql.py --url https://<machine-hôte> \
+    --model gemma4:12b --model mistral-small3.2:24b
+```
+
+Clé API d'un compte qui lit toutes les tables de Chinook (un admin). 23 questions (25 avec
+les suites) : faciles, moyennes, difficiles (valeurs en anglais dans la base, questions de
+suivi), hors base. Le fichier est versionné : Chinook est public. `expected` a été obtenu en
+exécutant `sql` sur Chinook v1.4.5, sans égalité au bord d'un « top N ». Mêmes options que
+`eval_ask.py` (`--only`, `--keep`, `--report`).
+
 ## Structure
 
 | Dossier | Rôle |
@@ -502,7 +524,7 @@ deux modèles. Garder le même juge pour comparer des modèles.
 | `client/` | client en ligne de commande (à venir) |
 | `tests/` | tests pytest |
 | `deploy/` | déploiement pull sur la machine hôte (`install-timer.sh` l'installe, `compose.sh` pour l'exploitation) |
-| `scripts/` | outils : benchmark du serveur de modèles, évaluation des réponses (`eval_ask.py`) |
+| `scripts/` | outils : benchmark du serveur de modèles, évaluation des réponses (`eval_ask.py`) et du SQL généré (`eval_sql.py`) |
 | `eval/` | jeu de questions d'évaluation (modèle versionné, vraies questions et résultats ignorés) |
 | `docs/` | résultats de mesures (`benchmarks/`) |
 | `.github/workflows/` | CI et publication de l'image |

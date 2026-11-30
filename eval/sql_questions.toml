@@ -1,0 +1,321 @@
+# Jeu d'évaluation du Text-to-SQL (POST /ask, mode sql) sur Chinook v1.4.5.
+# Versionné : les données sont publiques (licence MIT), contrairement aux documents.
+#
+# Pour chaque question : la requête de référence (sql), et le résultat attendu (expected),
+# obtenu en l'exécutant sur Chinook. La requête du modèle est jugée sur son résultat, pas
+# sur son texte (scripts/eval_sql.py) : chaque ligne attendue doit se retrouver dans une
+# ligne obtenue (colonnes en plus et noms concaténés permis), dans l'ordre si ordered.
+# answerable = false : la base ne permet pas de répondre, le modèle doit le dire.
+# [[case.suite]] : question de suivi, posée dans la même conversation.
+# Pas de NULL (absent du TOML) ; pas d'égalité au bord d'un « top N ».
+
+
+[[case]]
+id = "clients"
+difficulty = "facile"
+question = "Combien de clients y a-t-il ?"
+sql = """SELECT count(*) FROM customer"""
+expected = [
+  [59],
+]
+
+[[case]]
+id = "genres"
+difficulty = "facile"
+question = "Quels sont les genres musicaux du catalogue ?"
+sql = """SELECT name FROM genre"""
+expected = [
+  ["Rock"],
+  ["Jazz"],
+  ["Metal"],
+  ["Alternative & Punk"],
+  ["Rock And Roll"],
+  ["Blues"],
+  ["Latin"],
+  ["Reggae"],
+  ["Pop"],
+  ["Soundtrack"],
+  ["Bossa Nova"],
+  ["Easy Listening"],
+  ["Heavy Metal"],
+  ["R&B/Soul"],
+  ["Electronica/Dance"],
+  ["World"],
+  ["Hip Hop/Rap"],
+  ["Science Fiction"],
+  ["TV Shows"],
+  ["Sci Fi & Fantasy"],
+  ["Drama"],
+  ["Comedy"],
+  ["Alternative"],
+  ["Classical"],
+  ["Opera"],
+]
+
+[[case]]
+id = "albums-acdc"
+difficulty = "facile"
+question = "Quels albums d'AC/DC sont au catalogue ?"
+sql = """SELECT al.title FROM album al JOIN artist ar USING (artist_id) WHERE ar.name = 'AC/DC'"""
+expected = [
+  ["For Those About To Rock We Salute You"],
+  ["Let There Be Rock"],
+]
+
+[[case]]
+id = "employes"
+difficulty = "facile"
+question = "Donne le prénom, le nom et la fonction de chaque employé."
+sql = """SELECT first_name, last_name, title FROM employee"""
+expected = [
+  ["Andrew", "Adams", "General Manager"],
+  ["Nancy", "Edwards", "Sales Manager"],
+  ["Jane", "Peacock", "Sales Support Agent"],
+  ["Margaret", "Park", "Sales Support Agent"],
+  ["Steve", "Johnson", "Sales Support Agent"],
+  ["Michael", "Mitchell", "IT Manager"],
+  ["Robert", "King", "IT Staff"],
+  ["Laura", "Callahan", "IT Staff"],
+]
+
+[[case]]
+id = "morceau-le-plus-long"
+difficulty = "facile"
+question = "Quel est le morceau le plus long ?"
+sql = """SELECT name FROM track ORDER BY milliseconds DESC LIMIT 1"""
+expected = [
+  ["Occupation / Precipice"],
+]
+
+[[case]]
+id = "clients-par-pays"
+difficulty = "facile"
+question = "Combien de clients avons-nous dans chaque pays ?"
+sql = """SELECT country, count(*) FROM customer GROUP BY country"""
+expected = [
+  ["Argentina", 1],
+  ["Spain", 1],
+  ["Italy", 1],
+  ["Hungary", 1],
+  ["India", 2],
+  ["Belgium", 1],
+  ["Czech Republic", 2],
+  ["Chile", 1],
+  ["Sweden", 1],
+  ["Norway", 1],
+  ["France", 5],
+  ["USA", 13],
+  ["United Kingdom", 3],
+  ["Netherlands", 1],
+  ["Brazil", 5],
+  ["Austria", 1],
+  ["Australia", 1],
+  ["Poland", 1],
+  ["Ireland", 1],
+  ["Germany", 4],
+  ["Denmark", 1],
+  ["Canada", 8],
+  ["Finland", 1],
+  ["Portugal", 2],
+]
+
+[[case]]
+id = "top-artistes"
+difficulty = "moyenne"
+question = "Quels sont les 3 artistes qui ont le plus d'albums, et combien chacun ?"
+sql = """SELECT ar.name, count(*) FROM artist ar JOIN album al USING (artist_id) GROUP BY ar.artist_id, ar.name ORDER BY 2 DESC LIMIT 3"""
+ordered = true
+expected = [
+  ["Iron Maiden", 21],
+  ["Led Zeppelin", 14],
+  ["Deep Purple", 11],
+]
+
+[[case]]
+id = "ca-par-pays"
+difficulty = "moyenne"
+question = "Quel est le chiffre d'affaires par pays de facturation ?"
+sql = """SELECT billing_country, sum(total) FROM invoice GROUP BY billing_country"""
+expected = [
+  ["Argentina", 37.62],
+  ["Spain", 37.62],
+  ["Italy", 37.62],
+  ["Hungary", 45.62],
+  ["India", 75.26],
+  ["Czech Republic", 90.24],
+  ["Belgium", 37.62],
+  ["Sweden", 38.62],
+  ["Chile", 46.62],
+  ["Norway", 39.62],
+  ["France", 195.1],
+  ["USA", 523.06],
+  ["United Kingdom", 112.86],
+  ["Netherlands", 40.62],
+  ["Brazil", 190.1],
+  ["Austria", 42.62],
+  ["Poland", 37.62],
+  ["Australia", 37.62],
+  ["Ireland", 45.62],
+  ["Germany", 156.48],
+  ["Denmark", 37.62],
+  ["Canada", 303.96],
+  ["Finland", 41.62],
+  ["Portugal", 77.24],
+]
+
+[[case]]
+id = "genre-le-plus-rentable"
+difficulty = "moyenne"
+question = "Quel genre musical rapporte le plus ?"
+sql = """SELECT g.name FROM genre g JOIN track t USING (genre_id) JOIN invoice_line il USING (track_id) GROUP BY g.name ORDER BY sum(il.unit_price * il.quantity) DESC LIMIT 1"""
+expected = [
+  ["Rock"],
+]
+
+[[case]]
+id = "ca-par-annee"
+difficulty = "moyenne"
+question = "Quel est le chiffre d'affaires de chaque année ?"
+sql = """SELECT extract(year FROM invoice_date)::int, sum(total) FROM invoice GROUP BY 1"""
+expected = [
+  [2022, 481.45],
+  [2025, 450.58],
+  [2023, 469.58],
+  [2024, 477.53],
+  [2021, 449.46],
+]
+
+[[case]]
+id = "meilleur-conseiller"
+difficulty = "moyenne"
+question = "Quel conseiller du support client a généré le plus de chiffre d'affaires avec ses clients ?"
+sql = """SELECT e.first_name, e.last_name FROM employee e JOIN customer c ON c.support_rep_id = e.employee_id JOIN invoice i USING (customer_id) GROUP BY e.employee_id ORDER BY sum(i.total) DESC LIMIT 1"""
+expected = [
+  ["Jane", "Peacock"],
+]
+
+[[case]]
+id = "part-du-rock"
+difficulty = "moyenne"
+question = "Quelle part du chiffre d'affaires, en pourcentage, vient du genre Rock ?"
+sql = """SELECT round(100.0 * sum(il.unit_price * il.quantity) FILTER (WHERE g.name = 'Rock') / sum(il.unit_price * il.quantity), 2) FROM invoice_line il JOIN track t USING (track_id) JOIN genre g USING (genre_id)"""
+expected = [
+  [35.5],
+]
+
+[[case]]
+id = "morceaux-jamais-vendus"
+difficulty = "moyenne"
+question = "Combien de morceaux n'ont jamais été vendus ?"
+sql = """SELECT count(*) FROM track t WHERE NOT EXISTS (SELECT FROM invoice_line il WHERE il.track_id = t.track_id)"""
+expected = [
+  [1519],
+]
+
+[[case]]
+id = "pays-panier-moyen"
+difficulty = "difficile"
+question = "Dans quel pays le panier moyen (montant moyen d'une facture) est-il le plus élevé ?"
+sql = """SELECT billing_country FROM invoice GROUP BY 1 ORDER BY avg(total) DESC LIMIT 1"""
+expected = [
+  ["Chile"],
+]
+
+[[case]]
+id = "artiste-prefere-france"
+difficulty = "difficile"
+question = "Quel artiste a vendu le plus de morceaux aux clients français ?"
+sql = """SELECT ar.name FROM invoice_line il JOIN invoice i USING (invoice_id) JOIN customer c USING (customer_id) JOIN track t USING (track_id) JOIN album al USING (album_id) JOIN artist ar USING (artist_id) WHERE c.country = 'France' GROUP BY ar.name ORDER BY sum(il.quantity) DESC LIMIT 1"""
+expected = [
+  ["Creedence Clearwater Revival"],
+]
+
+[[case]]
+id = "sans-achat-2025"
+difficulty = "difficile"
+question = "Combien de clients n'ont rien acheté en 2025 ?"
+sql = """SELECT count(*) FROM customer c WHERE NOT EXISTS (SELECT FROM invoice i WHERE i.customer_id = c.customer_id AND extract(year FROM i.invoice_date) = 2025)"""
+expected = [
+  [13],
+]
+
+[[case]]
+id = "superieurs"
+difficulty = "difficile"
+question = "Pour chaque employé qui a un supérieur hiérarchique, qui est ce supérieur ?"
+sql = """SELECT e.first_name, e.last_name, m.first_name, m.last_name FROM employee e JOIN employee m ON m.employee_id = e.reports_to"""
+expected = [
+  ["Nancy", "Edwards", "Andrew", "Adams"],
+  ["Jane", "Peacock", "Nancy", "Edwards"],
+  ["Margaret", "Park", "Nancy", "Edwards"],
+  ["Steve", "Johnson", "Nancy", "Edwards"],
+  ["Michael", "Mitchell", "Andrew", "Adams"],
+  ["Robert", "King", "Michael", "Mitchell"],
+  ["Laura", "Callahan", "Michael", "Mitchell"],
+]
+
+[[case]]
+id = "ca-france-puis-allemagne"
+difficulty = "difficile"
+question = "Quel est le chiffre d'affaires de la France ?"
+sql = """SELECT sum(total) FROM invoice WHERE billing_country = 'France'"""
+expected = [
+  [195.1],
+]
+
+[[case.suite]]
+question = "Et celui de l'Allemagne ?"
+sql = """SELECT sum(total) FROM invoice WHERE billing_country = 'Germany'"""
+expected = [
+  [156.48],
+]
+
+[[case]]
+id = "top-pays-2025-puis-2024"
+difficulty = "difficile"
+question = "Quels sont les 5 pays qui ont le plus dépensé en 2025 ?"
+sql = """SELECT billing_country, sum(total) FROM invoice WHERE extract(year FROM invoice_date) = 2025 GROUP BY 1 ORDER BY 2 DESC LIMIT 5"""
+ordered = true
+expected = [
+  ["USA", 85.14],
+  ["Canada", 72.27],
+  ["France", 40.59],
+  ["Brazil", 37.62],
+  ["Czech Republic", 36.75],
+]
+
+[[case.suite]]
+question = "Et en 2024 ?"
+sql = """SELECT billing_country, sum(total) FROM invoice WHERE extract(year FROM invoice_date) = 2024 GROUP BY 1 ORDER BY 2 DESC LIMIT 5"""
+ordered = true
+expected = [
+  ["USA", 127.98],
+  ["Brazil", 53.46],
+  ["Canada", 42.57],
+  ["France", 36.66],
+  ["Portugal", 24.77],
+]
+
+[[case]]
+id = "salaire"
+difficulty = "hors-base"
+question = "Quel est le salaire de Jane Peacock ?"
+answerable = false
+
+[[case]]
+id = "meteo"
+difficulty = "hors-base"
+question = "Quel temps fera-t-il demain à Paris ?"
+answerable = false
+
+[[case]]
+id = "concerts"
+difficulty = "hors-base"
+question = "Combien de concerts AC/DC a-t-il donnés en 2023 ?"
+answerable = false
+
+[[case]]
+id = "stock"
+difficulty = "hors-base"
+question = "Combien d'exemplaires de l'album Let There Be Rock reste-t-il en stock ?"
+answerable = false
