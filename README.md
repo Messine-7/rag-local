@@ -65,7 +65,8 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `POST /documents` | envoie un PDF à indexer (multipart, champs `file` et `collection`, `défaut` sinon) ; 202 : mis dans la file, 200 : déjà indexé ; droit d'écriture requis |
 | `GET /documents` | documents des collections accessibles, et état de leur ingestion |
 | `GET /collections` | collections accessibles, avec son droit (`read` ou `write`) |
-| `POST /ask` | question sur les documents accessibles (`question`, `conversation_id`, `model`, `collections`, `stream`) ; réponse en SSE avec citations `[n]`. `mode: "sql"` : question sur la base métier (voir « Base métier ») |
+| `POST /ask` | question sur les documents accessibles (`question`, `conversation_id`, `model`, `collections`, `stream`) ; réponse en SSE avec citations `[n]`. `mode: "sql"` : question sur la base métier, `"auto"` : le modèle choisit (voir « Base métier ») |
+| `POST /ask/route` | source que le mode auto choisirait (`documents` ou `base`), sans répondre |
 | `GET /conversations` / `GET /conversations/{id}` / `DELETE …` | ses conversations, une conversation avec ses messages, suppression |
 | `/admin/users`, `/admin/collections`, `/admin/groups…`, `/admin/sql/tables` | administration, réservée aux admins (voir « Gouvernance » et « Base métier ») |
 | `GET /admin/access-log` | journal d'accès, réservé aux admins (voir « Journal d'accès ») |
@@ -264,6 +265,33 @@ La réponse (et l'évènement SSE `meta`) contient `sql` : requête exécutée, 
 (migration 010). sqlglot n'est qu'une première barrière, qui donne au modèle un message
 clair : c'est Postgres qui applique les droits, même pour une requête que sqlglot
 comprendrait mal (`query_to_xml('SELECT * FROM salaire', …)` est refusé par Postgres).
+
+### Mode auto : documents ou base (`mode: "auto"`)
+
+Le modèle choisit la source ([app/routing.py](api/app/routing.py)) : un appel court
+(température 0, un mot : `documents` ou `base`), avec les collections de l'appelant
+(et leurs derniers documents), ses tables et leur description, et la fin de la
+conversation (une question de suivi garde la source de la précédente).
+
+- Sans appel au modèle : aucune table accessible ou base métier injoignable → documents ;
+  aucune collection → base ; `collections` dans la requête → documents.
+- Réponse illisible ou modèle en échec → documents.
+- **Filet** : aiguillée vers la base, la question à laquelle le modèle répond
+  `IMPOSSIBLE` repart vers les documents (`route.fallback: true`).
+- La réponse et l'évènement `meta` contiennent `route` (`chosen`, `reason`, `fallback`),
+  aussi inscrit au journal d'accès (actions `ask` et `sql`) ; `mode` y est le mode effectif.
+
+Sans `mode` dans la requête : `ASK_DEFAULT_MODE` (`rag` par défaut ; `sql` ou `auto`).
+Les deux sources dans une même réponse ne sont pas prévues : l'une ou l'autre.
+
+[scripts/eval_route.py](scripts/eval_route.py) mesure l'aiguillage par `POST /ask/route`
+sur des questions dont la source est connue : celles de `eval/sql_questions.toml` (base)
+et de `eval/questions.csv` (documents, hors « hors-corpus »).
+
+```bash
+RAG_TOKEN=rag_k_... python scripts/eval_route.py --url https://<machine-hôte> \
+    --model gemma4:12b --model mistral-small3.2:24b
+```
 
 ## Consulter la base (DBeaver)
 
@@ -524,7 +552,7 @@ exécutant `sql` sur Chinook v1.4.5, sans égalité au bord d'un « top N ». M�
 | `client/` | client en ligne de commande (à venir) |
 | `tests/` | tests pytest |
 | `deploy/` | déploiement pull sur la machine hôte (`install-timer.sh` l'installe, `compose.sh` pour l'exploitation) |
-| `scripts/` | outils : benchmark du serveur de modèles, évaluation des réponses (`eval_ask.py`) et du SQL généré (`eval_sql.py`) |
+| `scripts/` | outils : benchmark du serveur de modèles, évaluation des réponses (`eval_ask.py`), du SQL généré (`eval_sql.py`) et de l'aiguillage (`eval_route.py`) |
 | `eval/` | jeu de questions d'évaluation (modèle versionné, vraies questions et résultats ignorés) |
 | `docs/` | résultats de mesures (`benchmarks/`) |
 | `.github/workflows/` | CI et publication de l'image |

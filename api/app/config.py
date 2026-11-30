@@ -60,6 +60,16 @@ class Settings:
     sql_max_attempts: int = 2  # requête du LLM, puis une correction après une erreur
     sql_max_tokens: int = 800  # longueur maximale d'une requête générée
     sql_prompt_rows: int = 50  # lignes du résultat montrées au LLM pour la réponse
+    # Phase 6.5 : mode de POST /ask quand la requête n'en donne pas (rag, sql ou auto).
+    # rag tant que l'aiguillage automatique n'est pas jugé assez fiable.
+    ask_default_mode: str = "rag"
+
+
+def _mode(value: str) -> str:
+    mode = value.strip().lower()
+    if mode not in ("rag", "sql", "auto"):
+        raise ValueError(f"ASK_DEFAULT_MODE : rag, sql ou auto, pas {value!r}")
+    return mode
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -108,6 +118,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         sql_max_attempts=max(1, int(env.get("SQL_MAX_ATTEMPTS", "2"))),
         sql_max_tokens=int(env.get("SQL_MAX_TOKENS", "800")),
         sql_prompt_rows=int(env.get("SQL_PROMPT_ROWS", "50")),
+        ask_default_mode=_mode(env.get("ASK_DEFAULT_MODE", "rag")),
     )
 
 

@@ -15,8 +15,14 @@ requête sur les tables autorisées de la base métier (app.text_to_sql) ; pas d
 reformulation, l'historique (requêtes précédentes comprises) est donné au LLM qui écrit le
 SQL. La requête, ses colonnes et ses lignes sont renvoyées et gardées avec la réponse.
 
+Mode "auto" (phase 6.5, app.routing) : le modèle choisit d'abord entre documents et base
+métier ; une question aiguillée vers la base à laquelle il répond IMPOSSIBLE repart vers
+les documents. Le choix est renvoyé (route) et inscrit au journal d'accès. Sans mode dans
+la requête : ASK_DEFAULT_MODE (rag par défaut).
+
 Évènements SSE (stream=true, par défaut) :
-  meta  {"conversation_id", "model", "mode", "search_query", "citations": [...], "sql"}
+  meta  {"conversation_id", "model", "mode", "route", "search_query", "citations": [...],
+         "sql"}
                                                             avant le premier mot
   token {"text"}                                            morceaux de la réponse
   done  {"message_id", "prompt_tokens", "completion_tokens", "latency_ms"}
@@ -55,18 +61,21 @@ from app.conversations import (
 )
 from app.llm import LLMClient, LLMError, Usage, get_llm
 from app.metier import (
+    BusinessTable,
     MetierUnavailable,
     QueryDenied,
     QueryFailed,
     QueryTimeout,
     UnknownTable,
     allowed_tables,
+    describe_tables,
     new_grant,
     query_connection,
     run_query,
 )
 from app.retrieval import search
 from app.rewrite import rewrite_question
+from app.routing import RouteChoice, accessible_collections, choose_route
 from app.text_to_sql import (
     EMPTY_ANSWER,
     IMPOSSIBLE_ANSWER,
@@ -92,8 +101,10 @@ class AskRequest(BaseModel):
     model: str | None = Field(
         default=None, description="Un des modèles autorisés ; LLM_MODEL sinon"
     )
-    mode: Literal["rag", "sql"] = Field(
-        default="rag", description="rag : documents ; sql : base métier (Text-to-SQL)"
+    mode: Literal["rag", "sql", "auto"] | None = Field(
+        default=None,
+        description="rag : documents ; sql : base métier (Text-to-SQL) ; auto : le modèle"
+        " choisit. Absent : ASK_DEFAULT_MODE",
     )
     collections: list[str] | None = Field(
         default=None, description="Limiter la recherche à ces collections (parmi les accessibles)"
@@ -124,12 +135,21 @@ class SqlResult(BaseModel):
     error: str | None = None  # requête refusée ou en échec
 
 
+class RouteOut(BaseModel):
+    """Mode auto : source choisie, pourquoi, et repli vers les documents."""
+
+    chosen: str  # rag ou sql
+    reason: str  # model, no_table, no_collection, collections_filter, unreadable…
+    fallback: bool = False  # aiguillée vers la base, qui n'a pas pu répondre
+
+
 class AskResponse(BaseModel):
     conversation_id: int
     message_id: int
     answer: str
     model: str
-    mode: str
+    mode: str  # mode effectif : rag ou sql
+    route: RouteOut | None  # mode auto seulement
     search_query: str | None  # question reformulée pour la recherche, si question de suivi
     citations: list[Citation]
     sql: SqlResult | None
@@ -183,6 +203,7 @@ class Plan:
     sql: dict[str, Any] | None = None
     model_called: bool = False  # le modèle a servi (génération du SQL comprise)
     usage: Usage = Usage(0, 0)  # tokens déjà consommés (génération du SQL)
+    unanswerable: bool = False  # sql : aucune table, ou le modèle a répondu IMPOSSIBLE
 
 
 @router.post(
@@ -224,13 +245,44 @@ async def ask(
         history = []
 
     pool = request.app.state.pool
-    if req.mode == "sql":
+    mode = req.mode or settings.ask_default_mode
+    route: dict[str, Any] | None = None
+    spent = Usage(0, 0)  # aiguillage, et SQL abandonné lors d'un repli
+    if mode == "auto":
+        choice = await _route(req, history, model, conn, caller, llm, settings)
+        mode = choice.route
+        route = {"chosen": choice.route, "reason": choice.reason, "fallback": False}
+        spent = Usage(choice.prompt_tokens, choice.completion_tokens)
+    plan: Plan | None = None
+    if mode == "sql":
         plan = await _plan_sql(
-            req.question, history, conversation_id, model, conn, caller, audit, llm, settings, pool
+            req.question,
+            history,
+            conversation_id,
+            model,
+            conn,
+            caller,
+            audit,
+            llm,
+            settings,
+            pool,
+            route=route,
         )
-        await add_message(conn, conversation_id, "user", req.question)
-    else:
-        plan = await _plan_rag(req, history, conversation_id, model, conn, llm, settings, audit)
+        if route is not None and plan.unanswerable:
+            # Filet : la base ne permet pas de répondre, on cherche dans les documents
+            route["fallback"] = True
+            mode = "rag"
+            spent = _add(spent, plan.usage)
+            plan = None
+        else:
+            await add_message(conn, conversation_id, "user", req.question)
+    if plan is None:
+        plan = await _plan_rag(
+            req, history, conversation_id, model, conn, llm, settings, audit, route=route
+        )
+    plan.usage = _add(plan.usage, spent)
+    if spent.prompt_tokens:
+        plan.model_called = True
     # La transaction de la requête est validée ici, avant la réponse (Depends scope="function") :
     # la réponse du modèle est enregistrée ensuite, sur une autre connexion.
 
@@ -262,7 +314,7 @@ async def ask(
             "assistant",
             text,
             model=model if plan.model_called or plan.messages is not None else None,
-            citations=plan.citations if req.mode == "rag" else None,
+            citations=plan.citations if mode == "rag" else None,
             prompt_tokens=usage.prompt_tokens,
             completion_tokens=usage.completion_tokens,
             latency_ms=latency_ms,
@@ -295,7 +347,8 @@ async def ask(
             message_id=message_id,
             answer=text,
             model=model,
-            mode=req.mode,
+            mode=mode,
+            route=RouteOut(**route) if route else None,
             search_query=plan.search_query,
             citations=[Citation(**c) for c in plan.citations],
             sql=SqlResult(**plan.sql) if plan.sql else None,
@@ -310,7 +363,8 @@ async def ask(
             {
                 "conversation_id": conversation_id,
                 "model": model,
-                "mode": req.mode,
+                "mode": mode,
+                "route": route,
                 "search_query": plan.search_query,
                 "citations": plan.citations,
                 "sql": plan.sql,
@@ -356,6 +410,8 @@ async def _plan_rag(
     llm: LLMClient,
     settings: Settings,
     audit: Auditor,
+    *,
+    route: dict[str, Any] | None = None,
 ) -> Plan:
     """Mode rag : reformulation, recherche, question enregistrée, trace « ask »."""
     # 2. Question de suivi : reformulée pour que la recherche la comprenne seule
@@ -395,6 +451,7 @@ async def _plan_rag(
         document_ids=sorted({p.document_id for p in passages}),
         chunk_ids=[p.chunk_id for p in passages],
         rewritten=search_query is not None,
+        **({"route": route} if route else {}),
     )
     if not passages:  # rien d'accessible : pas d'appel au modèle
         return Plan(messages=None, fixed_answer=NO_PASSAGE_ANSWER, search_query=search_query)
@@ -416,6 +473,8 @@ async def _plan_sql(
     llm: LLMClient,
     settings: Settings,
     pool: Any,
+    *,
+    route: dict[str, Any] | None = None,
 ) -> Plan:
     """Mode sql : tables autorisées, schéma, génération et validation de la requête, trace
     « sql » validée avant chaque exécution, exécution ; une erreur SQL est renvoyée au LLM
@@ -425,7 +484,7 @@ async def _plan_sql(
         async with query_connection(settings.metier_database_url) as metier:
             tables = await allowed_tables(conn, metier, is_admin=caller.user.is_admin)
             if not tables:
-                return Plan(messages=None, fixed_answer=NO_TABLE_ANSWER)
+                return Plan(messages=None, fixed_answer=NO_TABLE_ANSWER, unanswerable=True)
             schema = await schema_text(metier, tables)
 
             usage = Usage(0, 0)
@@ -452,7 +511,7 @@ async def _plan_sql(
                 )
                 proposed = extract_sql(generation.text)
                 if proposed is None:
-                    return finish(fixed_answer=IMPOSSIBLE_ANSWER)
+                    return finish(fixed_answer=IMPOSSIBLE_ANSWER, unanswerable=True)
                 try:
                     valid = validate(proposed, tables, max_rows=settings.sql_max_rows)
                 except InvalidQuery as exc:
@@ -470,6 +529,7 @@ async def _plan_sql(
                         model=model,
                         attempt=attempt,
                         **grant.trace(),
+                        **({"route": route} if route else {}),
                     )
                 sql: dict[str, Any] = {
                     "query": valid.sql,
@@ -518,6 +578,66 @@ async def _plan_sql(
     )
     sql = {"query": last_query, "attempts": len(failures), "error": last_error}
     return finish(fixed_answer=answer, sql=sql)
+
+
+def _add(a: Usage, b: Usage) -> Usage:
+    return Usage(a.prompt_tokens + b.prompt_tokens, a.completion_tokens + b.completion_tokens)
+
+
+async def _route(
+    req: "AskRequest | RouteRequest",
+    history: list[Message],
+    model: str,
+    conn: psycopg.AsyncConnection,
+    caller: Caller,
+    llm: LLMClient,
+    settings: Settings,
+) -> RouteChoice:
+    """Mode auto : documents ou base métier, d'après ce que l'appelant peut interroger."""
+    if getattr(req, "collections", None):  # collections demandées : c'est une question rag
+        return RouteChoice("rag", "collections_filter")
+    tables: list[BusinessTable] = []
+    try:
+        async with query_connection(settings.metier_database_url) as metier:
+            names = set(await allowed_tables(conn, metier, is_admin=caller.user.is_admin))
+            tables = [t for t in await describe_tables(metier) if t.name in names]
+    except MetierUnavailable:
+        pass  # pas de base métier : documents
+    return await choose_route(
+        llm,
+        req.question,
+        collections=await accessible_collections(conn),
+        tables=tables,
+        history=history,
+        model=model,
+        reasoning_effort=settings.ask_reasoning_effort or None,
+    )
+
+
+class RouteRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    conversation_id: int | None = None
+    model: str | None = None
+
+
+@router.post("/ask/route")
+async def ask_route(
+    req: RouteRequest, conn: CallerDB, caller: CurrentCaller, llm: LLM, settings: Config
+) -> RouteOut:
+    """Source que le mode auto choisirait pour cette question, sans y répondre ni rien
+    enregistrer (évaluation de l'aiguillage, aperçu côté client)."""
+    model = req.model or settings.llm_model
+    if model not in settings.llm_allowed_models:
+        raise HTTPException(status_code=400, detail=f"modèle non autorisé : {model}")
+    history: list[Message] = []
+    if req.conversation_id is not None:
+        try:
+            await get_conversation(conn, req.conversation_id)
+        except UnknownConversation as exc:
+            raise HTTPException(status_code=404, detail="conversation inconnue") from exc
+        history = await get_messages(conn, req.conversation_id, last=settings.ask_history_messages)
+    choice = await _route(req, history, model, conn, caller, llm, settings)
+    return RouteOut(chosen=choice.route, reason=choice.reason)
 
 
 @router.get("/conversations")
