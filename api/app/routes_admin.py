@@ -1,24 +1,52 @@
-"""Administration (phase 5.2) : comptes, collections, groupes et droits groupe → collection.
+"""Administration (phase 5.2) : comptes, collections, groupes et droits groupe → collection ;
+phase 6.2 : droits groupe → table de la base métier (Text-to-SQL).
 
 Réservé aux admins, deux fois : l'API refuse (403) un non-admin, et Postgres refuse de toute
-façon les écritures sur ces tables à qui n'est pas admin (Row-Level Security, migration 004).
+façon les écritures sur ces tables à qui n'est pas admin (Row-Level Security, migrations 004
+et 009).
 """
 
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from app.audit import Audit
 from app.auth import AdminUser, CallerDB, UserExists, create_user
+from app.config import Settings, get_settings
+from app.metier import BusinessTable, describe_tables
 
 router = APIRouter(prefix="/admin", tags=["administration"])
 
 Id = Annotated[int, Path(ge=1)]
 Permission = Literal["read", "write"]
+# Nom de table de la base métier (54 octets au plus, voir migration 009)
+TableName = Annotated[str, Path(min_length=1, max_length=54)]
+
+
+async def metier_db(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> AsyncIterator[psycopg.AsyncConnection]:
+    """Connexion de metier_query à la base métier (lecture du catalogue seulement), ou 503."""
+    if not settings.metier_database_url:
+        raise HTTPException(status_code=503, detail="pas de base métier (METIER_DATABASE_URL)")
+    try:
+        conn = await psycopg.AsyncConnection.connect(
+            settings.metier_database_url, autocommit=True, connect_timeout=5
+        )
+    except psycopg.OperationalError as exc:
+        raise HTTPException(
+            status_code=503, detail="base métier injoignable (METIER_DB_PASSWORD ?)"
+        ) from exc
+    async with conn:
+        yield conn
+
+
+MetierDB = Annotated[psycopg.AsyncConnection, Depends(metier_db)]
 
 
 # --- Comptes ----------------------------------------------------------------------------
@@ -165,6 +193,7 @@ class GroupOut(BaseModel):
     name: str
     members: list[str]
     collections: list[GrantOut]
+    tables: list[str]  # tables de la base métier (Text-to-SQL, phase 6.2)
 
 
 async def _groups(conn: psycopg.AsyncConnection, group_id: int | None = None) -> list[GroupOut]:
@@ -177,13 +206,16 @@ async def _groups(conn: psycopg.AsyncConnection, group_id: int | None = None) ->
           coalesce((SELECT json_agg(json_build_object('collection_id', c.id,
                         'collection', c.name, 'permission', cg.permission) ORDER BY c.name)
                     FROM collection_grants cg JOIN collections c ON c.id = cg.collection_id
-                    WHERE cg.group_id = g.id), '[]')
+                    WHERE cg.group_id = g.id), '[]'),
+          coalesce((SELECT array_agg(s.table_name ORDER BY s.table_name) FROM sql_grants s
+                    WHERE s.group_id = g.id), '{{}}')
         FROM groups g {where} ORDER BY g.name
         """,
         (group_id,) if group_id is not None else (),
     )
     return [
-        GroupOut(id=r[0], name=r[1], members=r[2], collections=r[3]) for r in await cur.fetchall()
+        GroupOut(id=r[0], name=r[1], members=r[2], collections=r[3], tables=r[4])
+        for r in await cur.fetchall()
     ]
 
 
@@ -280,6 +312,78 @@ async def revoke(group_id: Id, collection_id: Id, conn: CallerDB, audit: Audit) 
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="aucun droit de ce groupe sur cette collection")
     await audit("admin", op="revoke", group_id=group_id, collection_id=collection_id)
+    return await _group(conn, group_id)
+
+
+# --- Droits sur la base métier (phase 6.2) ----------------------------------------------
+
+
+class SqlTableOut(BaseModel):
+    table: str
+    description: str | None
+    # False : table ajoutée sans relancer « python -m app.admin metier-roles » ; ne peut pas
+    # être accordée tant que son rôle n'existe pas
+    ready: bool
+    groups: list[str]  # groupes qui y ont droit
+
+
+@router.get("/sql/tables")
+async def list_sql_tables(conn: CallerDB, metier: MetierDB) -> list[SqlTableOut]:
+    """Tables de la base métier, avec leur description et les groupes qui peuvent les
+    interroger. Les admins les ont toutes."""
+    tables = await describe_tables(metier)
+    cur = await conn.execute(
+        "SELECT s.table_name, array_agg(g.name ORDER BY g.name)"
+        " FROM sql_grants s JOIN groups g ON g.id = s.group_id GROUP BY s.table_name"
+    )
+    groups: dict[str, list[str]] = {row[0]: row[1] for row in await cur.fetchall()}
+    return [
+        SqlTableOut(
+            table=t.name, description=t.description, ready=t.has_role, groups=groups.get(t.name, [])
+        )
+        for t in tables
+    ]
+
+
+async def _business_table(metier: psycopg.AsyncConnection, table: str) -> BusinessTable:
+    for t in await describe_tables(metier):
+        if t.name == table:
+            if not t.has_role:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"la table {table} n'a pas de rôle (python -m app.admin metier-roles)",
+                )
+            return t
+    raise HTTPException(status_code=404, detail=f"table inconnue de la base métier : {table}")
+
+
+@router.put("/groups/{group_id}/tables/{table}")
+async def grant_table(
+    group_id: Id, table: TableName, conn: CallerDB, metier: MetierDB, audit: Audit
+) -> GroupOut:
+    """Permet au groupe d'interroger cette table de la base métier (lecture seule)."""
+    await _business_table(metier, table)
+    try:
+        await conn.execute(
+            "INSERT INTO sql_grants (group_id, table_name) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (group_id, table),
+        )
+    except psycopg.errors.ForeignKeyViolation as exc:
+        raise HTTPException(status_code=404, detail="groupe inconnu") from exc
+    await audit("admin", op="sql_grant", group_id=group_id, table=table)
+    return await _group(conn, group_id)
+
+
+@router.delete("/groups/{group_id}/tables/{table}")
+async def revoke_table(group_id: Id, table: TableName, conn: CallerDB, audit: Audit) -> GroupOut:
+    """Retire le droit du groupe sur cette table. Sans base métier : marche aussi pour une
+    table supprimée depuis."""
+    cur = await conn.execute(
+        "DELETE FROM sql_grants WHERE group_id = %s AND table_name = %s", (group_id, table)
+    )
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="aucun droit de ce groupe sur cette table")
+    await audit("admin", op="sql_revoke", group_id=group_id, table=table)
     return await _group(conn, group_id)
 
 

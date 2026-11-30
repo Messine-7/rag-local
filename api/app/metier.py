@@ -16,6 +16,9 @@ Droits appliqués par Postgres, pas par le prompt ni par le code :
 
 Le rôle jetable et les tables accordées sont connus avant l'exécution (new_grant) : la trace
 est écrite au journal d'accès (action « sql », TempGrant.trace()) avant de lancer la requête.
+
+Qui a droit à quelles tables (phase 6.2) : table sql_grants de la base du RAG, par groupe
+(migration 009, routes /admin/groups/{id}/tables) ; allowed_tables() en fait la liste.
 """
 
 import hashlib
@@ -128,6 +131,45 @@ async def business_tables(conn: psycopg.AsyncConnection) -> list[str]:
         (SCHEMA,),
     )
     return [row[0] for row in await cur.fetchall()]
+
+
+@dataclass(frozen=True)
+class BusinessTable:
+    name: str
+    description: str | None  # commentaire de la table (COMMENT ON TABLE)
+    has_role: bool  # False : metier-roles pas relancé depuis l'ajout de la table
+
+
+async def describe_tables(conn: psycopg.AsyncConnection) -> list[BusinessTable]:
+    """Tables de la base métier, avec leur description et la présence de leur rôle. Lisible
+    par metier_query : le catalogue ne demande aucun droit sur les tables."""
+    cur = await conn.execute(
+        "SELECT c.relname, obj_description(c.oid, 'pg_class'),"
+        " EXISTS (SELECT FROM pg_roles r WHERE r.rolname = %s::text || c.relname)"
+        " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " WHERE n.nspname = %s AND c.relkind IN ('r', 'p', 'v', 'm', 'f')"
+        " AND NOT c.relispartition ORDER BY c.relname",
+        (TABLE_ROLE_PREFIX, SCHEMA),
+    )
+    return [BusinessTable(*row) for row in await cur.fetchall()]
+
+
+async def allowed_tables(
+    rag: psycopg.AsyncConnection, metier: psycopg.AsyncConnection, *, is_admin: bool
+) -> list[str]:
+    """Tables que l'appelant peut interroger. rag : connexion de l'appelant à la base du RAG
+    (app.token_hash posé) ; metier : connexion à la base métier.
+
+    Un admin a toutes les tables qui ont leur rôle (comme toutes les collections). Les
+    autres : les tables accordées à leurs groupes (sql_grants, migration 009) qui existent
+    encore dans la base métier avec leur rôle."""
+    tables = {t.name for t in await describe_tables(metier) if t.has_role}
+    if is_admin:
+        return sorted(tables)
+    cur = await rag.execute("SELECT rag_sql_tables()")
+    row = await cur.fetchone()
+    granted = set(row[0]) if row is not None else set()
+    return sorted(tables & granted)
 
 
 async def setup_roles(conn: psycopg.AsyncConnection) -> list[str]:

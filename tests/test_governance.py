@@ -155,6 +155,7 @@ def test_admin_lists_groups_and_users(anon_client, setup):
             "collections": [
                 {"collection_id": setup["tech"]["id"], "collection": "tech", "permission": "read"}
             ],
+            "tables": [],
         }
     ]
     users = {

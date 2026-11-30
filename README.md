@@ -67,7 +67,7 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `GET /collections` | collections accessibles, avec son droit (`read` ou `write`) |
 | `POST /ask` | question sur les documents accessibles (`question`, `conversation_id`, `model`, `collections`, `stream`) ; réponse en SSE avec citations `[n]` |
 | `GET /conversations` / `GET /conversations/{id}` / `DELETE …` | ses conversations, une conversation avec ses messages, suppression |
-| `/admin/users`, `/admin/collections`, `/admin/groups…` | administration, réservée aux admins (voir « Gouvernance ») |
+| `/admin/users`, `/admin/collections`, `/admin/groups…`, `/admin/sql/tables` | administration, réservée aux admins (voir « Gouvernance » et « Base métier ») |
 | `GET /admin/access-log` | journal d'accès, réservé aux admins (voir « Journal d'accès ») |
 | `GET /documents/{id}` | état d'un document : `pending` → `processing` → `ready`, ou `failed` avec `error` |
 
@@ -216,6 +216,20 @@ Une table interdite donne « permission denied », même cachée dans une chaîn
 (`query_to_xml('SELECT * FROM employee', …)`), et toute écriture est refusée. Chaque
 requête sera inscrite au journal d'accès **avant son exécution** (action `sql`, migration
 008 : rôle jetable et tables accordées), par la route de questions SQL (phase 6.3).
+
+**Qui interroge quelles tables** : droits par groupe, dans la base du RAG (table
+`sql_grants`, [009_sql_grants.sql](api/app/migrations/009_sql_grants.sql)), comme pour les
+collections. Un utilisateur a l'union des tables de ses groupes ; un admin les a toutes.
+
+```bash
+GET    /admin/sql/tables                       # tables, description, groupes autorisés
+PUT    /admin/groups/{id}/tables/{table}       # ex. …/tables/invoice
+DELETE /admin/groups/{id}/tables/{table}
+```
+
+Une table n'est accordée que si elle existe dans la base métier avec son rôle
+(`ready: false` → relancer `metier-roles`). Un droit sur une table supprimée depuis reste
+listé, sans effet, et peut être retiré.
 
 `METIER_DB_PASSWORD` (`.env`) : mot de passe de `metier_query`, reposé à chaque démarrage de
 l'API ; absent sur la machine hôte, le Text-to-SQL est indisponible. `SQL_MAX_ROWS` (200) et
