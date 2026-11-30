@@ -35,6 +35,7 @@ File pleine (LLM_MAX_QUEUE) : 503 tout de suite, avec Retry-After.
 stream=false : une seule réponse JSON, quand tout est fini (scripts, tests).
 """
 
+import asyncio
 import dataclasses
 import json
 import logging
@@ -80,6 +81,7 @@ from app.metier import (
     query_connection,
     run_query,
 )
+from app.observability import AskStats, Timer, step, use_timer
 from app.retrieval import search
 from app.rewrite import rewrite_question
 from app.routing import RouteChoice, accessible_collections, choose_route
@@ -227,7 +229,11 @@ class AskContext:
     settings: Settings
     model: str
     pool: Any
-    start: float
+    timer: Timer  # durée de chaque étape (phase 7.3)
+
+    @property
+    def start(self) -> float:
+        return self.timer.start
 
     def auditor(self, conn: psycopg.AsyncConnection) -> Auditor:
         return Auditor(conn, self.caller.user.id, self.caller.token_id, self.client)
@@ -280,24 +286,42 @@ async def ask(
             except UnknownConversation as exc:
                 raise HTTPException(status_code=404, detail="conversation inconnue") from exc
     queue: LLMQueue = request.app.state.llm_queue
+    stats: AskStats = request.app.state.ask_stats
+    timer = Timer()
+    timer.fields.update(
+        user_id=caller.user.id,
+        model=model,
+        stream=req.stream,
+        requested_mode=req.mode or settings.ask_default_mode,
+        queued=queue.would_wait(),
+    )
     try:
         queue.check()
     except QueueFull as exc:
         log.warning("file pleine : %d en cours, %d en attente", queue.active, queue.waiting)
+        stats.record(timer.entry("queue_full", status=503))
         raise HTTPException(
             status_code=503, detail=str(exc), headers={"Retry-After": str(exc.retry_after)}
         ) from exc
-    ctx = AskContext(
-        req, caller, client_address(request), llm, settings, model, pool, time.perf_counter()
-    )
+    ctx = AskContext(req, caller, client_address(request), llm, settings, model, pool, timer)
 
     if not req.stream:
-        async with queue.turn():
-            # Préparation, réponse et enregistrement dans une même transaction
-            async with caller_connection(pool, caller.token_hash) as conn:
-                prepared = await _prepare(ctx, conn)
-                text, usage = await _complete(ctx, prepared)
-                message_id, latency_ms = await _save(ctx, prepared, conn, text, usage)
+        outcome, status = "cancelled", None
+        use_timer(timer)
+        try:
+            async with queue.turn():
+                timer.mark("queue_wait")
+                # Préparation, réponse et enregistrement dans une même transaction
+                async with caller_connection(pool, caller.token_hash) as conn:
+                    prepared = await _prepare(ctx, conn)
+                    text, usage = await _complete(ctx, prepared)
+                    message_id, latency_ms = await _save(ctx, prepared, conn, text, usage)
+            outcome = "ok"
+        except HTTPException as exc:
+            outcome, status = "error", exc.status_code
+            raise
+        finally:
+            stats.record(timer.entry(outcome, status=status))
         plan = prepared.plan
         return AskResponse(
             conversation_id=prepared.conversation_id,
@@ -315,16 +339,19 @@ async def ask(
         )
 
     return StreamingResponse(
-        _events(ctx, queue),
+        _events(ctx, queue, stats),
         media_type="text/event-stream",
         # Ni cache ni mise en mémoire tampon par un proxy : chaque mot part tout de suite
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
-async def _events(ctx: AskContext, queue: LLMQueue) -> AsyncIterator[str]:
+async def _events(ctx: AskContext, queue: LLMQueue, stats: AskStats) -> AsyncIterator[str]:
     """Flux SSE : position dans la file tant qu'il faut attendre, puis la réponse. La place
-    est rendue à la fin, même si le client se déconnecte."""
+    est rendue à la fin, même si le client se déconnecte (issue « cancelled » dans les
+    mesures)."""
+    use_timer(ctx.timer)
+    outcome, status = "cancelled", None
     ticket = queue.join()
     try:
         shown = None
@@ -337,11 +364,13 @@ async def _events(ctx: AskContext, queue: LLMQueue) -> AsyncIterator[str]:
                 )
                 shown = position
             await ticket.wait(timeout=QUEUE_UPDATE_S)
+        ctx.timer.mark("queue_wait")
         try:
             # Transaction validée avant la réponse : question et journal d'accès enregistrés
             async with caller_connection(ctx.pool, ctx.caller.token_hash) as conn:
                 prepared = await _prepare(ctx, conn)
         except HTTPException as exc:
+            outcome, status = "error", exc.status_code
             yield _sse("error", {"detail": exc.detail, "status": exc.status_code})
             return
         plan = prepared.plan
@@ -367,6 +396,7 @@ async def _events(ctx: AskContext, queue: LLMQueue) -> AsyncIterator[str]:
                     parts.append(part)
                     yield _sse("token", {"text": part})
         except LLMError as exc:
+            outcome, status = "error", 503
             yield _sse("error", {"detail": f"serveur de modèles indisponible : {exc}"})
             return
         async with caller_connection(ctx.pool, ctx.caller.token_hash) as conn:
@@ -380,13 +410,33 @@ async def _events(ctx: AskContext, queue: LLMQueue) -> AsyncIterator[str]:
                 "latency_ms": latency_ms,
             },
         )
+        outcome = "ok"
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
     finally:
         queue.leave(ticket)
+        stats.record(ctx.timer.entry(outcome, status=status))
 
 
 async def _prepare(ctx: AskContext, conn: psycopg.AsyncConnection) -> Prepared:
     """Conversation, aiguillage (mode auto), recherche ou SQL : tout ce qui précède la
     réponse. HTTPException en cas d'échec (conversation inconnue, service indisponible)."""
+    with step("prepare"):
+        prepared = await _prepare_steps(ctx, conn)
+    plan = prepared.plan
+    ctx.timer.fields.update(
+        mode=prepared.mode,
+        route=prepared.route,
+        passages=len(plan.citations) if prepared.mode == "rag" else None,
+        sql_attempts=(plan.sql or {}).get("attempts"),
+        sql_error=bool((plan.sql or {}).get("error")),
+        model_called=plan.model_called or plan.messages is not None,
+    )
+    return prepared
+
+
+async def _prepare_steps(ctx: AskContext, conn: psycopg.AsyncConnection) -> Prepared:
     req, settings = ctx.req, ctx.settings
     audit = ctx.auditor(conn)
     # 1. Conversation et historique (avant d'y ajouter la question)
@@ -404,7 +454,8 @@ async def _prepare(ctx: AskContext, conn: psycopg.AsyncConnection) -> Prepared:
     route: dict[str, Any] | None = None
     spent = Usage(0, 0)  # aiguillage, et SQL abandonné lors d'un repli
     if mode == "auto":
-        choice = await _route(req, history, ctx.model, conn, ctx.caller, ctx.llm, settings)
+        with step("route"):
+            choice = await _route(req, history, ctx.model, conn, ctx.caller, ctx.llm, settings)
         mode = choice.route
         route = {"chosen": choice.route, "reason": choice.reason, "fallback": False}
         spent = Usage(choice.prompt_tokens, choice.completion_tokens)
@@ -448,14 +499,24 @@ async def _answer(ctx: AskContext, plan: Plan) -> AsyncIterator[str | Usage]:
         yield Usage(0, 0)
         return
     settings = ctx.settings
-    async for part in ctx.llm.stream_chat(
-        plan.messages,
-        model=ctx.model,
-        max_tokens=settings.ask_max_tokens,
-        temperature=settings.ask_temperature,
-        reasoning_effort=settings.ask_reasoning_effort or None,
-    ):
-        yield part
+    begin = time.perf_counter()
+    try:
+        async for part in ctx.llm.stream_chat(
+            plan.messages,
+            model=ctx.model,
+            max_tokens=settings.ask_max_tokens,
+            temperature=settings.ask_temperature,
+            reasoning_effort=settings.ask_reasoning_effort or None,
+        ):
+            if isinstance(part, Usage):
+                ctx.timer.fields.update(
+                    prompt_tokens=part.prompt_tokens, completion_tokens=part.completion_tokens
+                )
+            else:
+                ctx.timer.mark("first_token")
+            yield part
+    finally:
+        ctx.timer.steps["generate"] = time.perf_counter() - begin
 
 
 async def _complete(ctx: AskContext, prepared: Prepared) -> tuple[str, Usage]:
@@ -480,8 +541,20 @@ async def _save(
     text: str,
     usage: Usage,
 ) -> tuple[int, int]:
-    plan = prepared.plan
     latency_ms = round((time.perf_counter() - ctx.start) * 1000)
+    with step("save"):
+        return await _save_message(ctx, prepared, conn, text, usage, latency_ms)
+
+
+async def _save_message(
+    ctx: AskContext,
+    prepared: Prepared,
+    conn: psycopg.AsyncConnection,
+    text: str,
+    usage: Usage,
+    latency_ms: int,
+) -> tuple[int, int]:
+    plan = prepared.plan
     message_id = await add_message(
         conn,
         prepared.conversation_id,
@@ -513,29 +586,32 @@ async def _plan_rag(
     # 2. Question de suivi : reformulée pour que la recherche la comprenne seule
     search_query = None
     if settings.ask_rewrite:
-        search_query = await rewrite_question(
-            llm,
-            req.question,
-            history,
-            model=settings.ask_rewrite_model or model,
-            max_tokens=settings.ask_rewrite_max_tokens,
-            reasoning_effort=settings.ask_reasoning_effort or None,
-        )
+        with step("rewrite"):
+            search_query = await rewrite_question(
+                llm,
+                req.question,
+                history,
+                model=settings.ask_rewrite_model or model,
+                max_tokens=settings.ask_rewrite_max_tokens,
+                reasoning_effort=settings.ask_reasoning_effort or None,
+            )
     query = search_query or req.question
 
     # 3. Passages utiles, parmi ceux que l'appelant peut lire
     try:
-        [vector] = await llm.embed([query], model=settings.embed_model)
+        with step("embed"):
+            [vector] = await llm.embed([query], model=settings.embed_model)
     except LLMError as exc:
         raise _unavailable(exc) from exc
-    passages = await search(
-        conn,
-        question=query,
-        question_vector=vector,
-        top_k=settings.ask_top_k,
-        candidates=settings.ask_candidates,
-        collections=req.collections,
-    )
+    with step("search"):
+        passages = await search(
+            conn,
+            question=query,
+            question_vector=vector,
+            top_k=settings.ask_top_k,
+            candidates=settings.ask_candidates,
+            collections=req.collections,
+        )
     await add_message(conn, conversation_id, "user", req.question, search_query=search_query)
     # Journal d'accès : ce qui a été lu, sans le texte de la question (conversations privées)
     await audit(
@@ -581,7 +657,8 @@ async def _plan_sql(
             tables = await allowed_tables(conn, metier, is_admin=caller.user.is_admin)
             if not tables:
                 return Plan(messages=None, fixed_answer=NO_TABLE_ANSWER, unanswerable=True)
-            schema = await schema_text(metier, tables)
+            with step("schema"):
+                schema = await schema_text(metier, tables)
 
             usage = Usage(0, 0)
             failures: list[tuple[str, str]] = []
@@ -592,13 +669,14 @@ async def _plan_sql(
 
             for attempt in range(1, settings.sql_max_attempts + 1):
                 try:
-                    generation = await llm.chat(
-                        build_sql_messages(question, schema, history, failures),
-                        model=model,
-                        max_tokens=settings.sql_max_tokens,
-                        temperature=0.0,
-                        reasoning_effort=reasoning,
-                    )
+                    with step("sql_generate"):
+                        generation = await llm.chat(
+                            build_sql_messages(question, schema, history, failures),
+                            model=model,
+                            max_tokens=settings.sql_max_tokens,
+                            temperature=0.0,
+                            reasoning_effort=reasoning,
+                        )
                 except LLMError as exc:
                     raise _unavailable(exc) from exc
                 usage = Usage(
@@ -633,13 +711,14 @@ async def _plan_sql(
                     "attempts": attempt,
                 }
                 try:
-                    result = await run_query(
-                        metier,
-                        grant,
-                        valid.sql,
-                        max_rows=settings.sql_max_rows,
-                        timeout_ms=settings.sql_timeout_ms,
-                    )
+                    with step("sql_execute"):
+                        result = await run_query(
+                            metier,
+                            grant,
+                            valid.sql,
+                            max_rows=settings.sql_max_rows,
+                            timeout_ms=settings.sql_timeout_ms,
+                        )
                 except QueryFailed as exc:
                     failures.append((valid.sql, str(exc)))
                     continue

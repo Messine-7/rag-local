@@ -64,6 +64,10 @@ class LLMQueue:
         """Attente estimée pour la position donnée (1 : la prochaine à passer)."""
         return position * self.average_seconds / self.slots
 
+    def would_wait(self) -> bool:
+        """Une question qui arrive maintenant devrait-elle attendre ?"""
+        return self.active >= self.slots or bool(self._waiting)
+
     def check(self) -> None:
         """QueueFull si une nouvelle question devrait attendre et que la file est pleine."""
         if self.active >= self.slots and self.waiting >= self.max_waiting:

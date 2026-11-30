@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
@@ -378,6 +378,30 @@ async def revoke_table(group_id: Id, table: TableName, conn: CallerDB, audit: Au
         raise HTTPException(status_code=404, detail="aucun droit de ce groupe sur cette table")
     await audit("admin", op="sql_revoke", group_id=group_id, table=table)
     return await _group(conn, group_id)
+
+
+# --- Charge et durées des questions (phase 7.3) -----------------------------------------
+
+
+@router.get("/stats")
+async def ask_stats(request: Request) -> dict[str, Any]:
+    """File d'attente du serveur de modèles en ce moment, et durée de chaque étape des
+    dernières questions (médiane, p95, en ms) : attente dans la file, aiguillage,
+    reformulation, embedding, recherche, SQL, premier mot, écriture, total.
+
+    Gardé en mémoire dans le processus de l'API (500 dernières questions, vidé au
+    redémarrage) ; l'historique complet est dans les logs (logger rag.questions)."""
+    queue = request.app.state.llm_queue
+    return {
+        "queue": {
+            "slots": queue.slots,
+            "active": queue.active,
+            "waiting": queue.waiting,
+            "max_waiting": queue.max_waiting,
+            "average_seconds": round(queue.average_seconds, 2),
+        },
+        **request.app.state.ask_stats.summary(),
+    }
 
 
 # --- Journal d'accès (phase 5.5) --------------------------------------------------------

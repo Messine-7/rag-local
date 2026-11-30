@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.db import check_api_connection, migrate, set_api_password
 from app.llm_queue import LLMQueue
 from app.metier import set_query_password
+from app.observability import AskStats
 from app.routes_admin import router as admin_router
 from app.routes_ask import router as ask_router
 from app.routes_auth import router as auth_router
@@ -49,6 +50,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.pool = pool
         # File d'attente des questions devant le serveur de modèles (phase 7.2)
         app.state.llm_queue = LLMQueue(settings.llm_max_concurrent, settings.llm_max_queue)
+        # Durées des étapes des dernières questions, pour GET /admin/stats (phase 7.3)
+        app.state.ask_stats = AskStats(500)
         yield
     finally:
         await pool.close()

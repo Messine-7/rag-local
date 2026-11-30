@@ -70,6 +70,7 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `GET /conversations` / `GET /conversations/{id}` / `DELETE …` | ses conversations, une conversation avec ses messages, suppression |
 | `/admin/users`, `/admin/collections`, `/admin/groups…`, `/admin/sql/tables` | administration, réservée aux admins (voir « Gouvernance » et « Base métier ») |
 | `GET /admin/access-log` | journal d'accès, réservé aux admins (voir « Journal d'accès ») |
+| `GET /admin/stats` | file d'attente en ce moment, durée de chaque étape des dernières questions (voir « Durée des étapes ») |
 | `GET /documents/{id}` | état d'un document : `pending` → `processing` → `ready`, ou `failed` avec `error` |
 
 Documentation interactive : `/docs` (bouton « Authorize » pour y coller un jeton).
@@ -522,6 +523,28 @@ Depuis, l'API tient sa propre **file d'attente** devant le serveur de modèles
 
 La file ne fait pas aller plus vite (le GPU reste le plafond) : elle rend l'attente
 visible et bornée. Elle vit dans le processus de l'API (un seul processus uvicorn).
+
+### Durée des étapes
+
+Chaque question est chronométrée étape par étape ([app/observability.py](api/app/observability.py)) :
+attente dans la file (`queue_wait`), aiguillage (`route`), reformulation (`rewrite`),
+embedding (`embed`), recherche (`search`), schéma, génération et exécution du SQL
+(`schema`, `sql_generate`, `sql_execute`), préparation complète (`prepare`), premier mot
+(`first_token`, depuis l'arrivée de la question), écriture (`generate`), enregistrement
+(`save`), total. Durées en millisecondes, **jamais le texte des questions ni des réponses**.
+
+- **Une ligne JSON par question** dans les logs de l'API, avec l'issue (`ok`, `error` et son
+  statut, `cancelled` si le client part, `queue_full`), le mode demandé et effectif,
+  l'aiguillage, le modèle, les tokens, le nombre d'extraits ou d'essais SQL :
+
+  ```bash
+  bash deploy/compose.sh logs --no-log-prefix api | grep '"event": "question"'
+  ```
+
+- **`GET /admin/stats`** (admins) : la file en ce moment (`slots`, `active`, `waiting`,
+  durée moyenne d'une place) et, sur les 500 dernières questions, les issues, les modes et
+  la médiane et le p95 de chaque étape. Gardé en mémoire : vidé au redémarrage de l'API,
+  l'historique reste dans les logs.
 
 ### Qualité des réponses
 
