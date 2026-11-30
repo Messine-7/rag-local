@@ -48,3 +48,36 @@ Juste avant ce test, une question isolée a mis 16 s avant le premier mot : `gem
 avait été déchargé par une évaluation de `mistral-small3.2:24b`. Avec `bge-m3` toujours
 chargé, `OLLAMA_MAX_LOADED_MODELS=2` ne laisse qu'une place pour un modèle de génération :
 utiliser mistral une seule fois coûte environ 15 s à la question suivante.
+
+## Après la file d'attente (phase 7.2, version `d64a7dd`, 19 h 17)
+
+Même test, même script, sur la version qui tient sa propre file (4 places, 30 en attente au
+plus) :
+
+| Utilisateurs | Questions | Erreurs | Avant meta (s) méd. / p95 | Premier mot (s) méd. / p95 | Total (s) méd. / p95 | Questions / min | Vitesse d'écriture (tok/s) méd. |
+|---|---|---|---|---|---|---|---|
+| 1 | 3 | 0 | 0.2 / 0.9 | 1.1 / 2.0 | 1.9 / 2.1 | 36.0 | 113 |
+| 5 | 15 | 0 | 0.3 / 1.7 | 2.5 / 4.1 | 5.5 / 9.9 | 39.9 | 23 |
+| 10 | 30 | 0 | 7.9 / 9.4 | 9.6 / 11.3 | 12.1 / 16.9 | 44.4 | 20 |
+| 20 | 60 | 0 | 18.4 / 22.0 | 19.7 / 22.9 | 22.7 / 28.1 | 49.4 | 25 |
+
+Puis 10 utilisateurs × 1 question, avec le décompte des évènements `queued` :
+
+| Utilisateurs | Questions | Erreurs | Mises en file | Premier signe de vie (s) méd. / p95 | Premier mot (s) méd. / p95 | Total (s) méd. / p95 |
+|---|---|---|---|---|---|---|
+| 10 | 10 | 0 | 6 | 0.2 / 0.4 | 7.1 / 13.2 | 10.1 / 14.5 |
+
+- **Rien ne se dégrade** : mêmes temps et même débit qu'avant (le GPU reste le plafond).
+- **L'attente a changé d'endroit** : « avant meta » inclut maintenant l'attente dans la file
+  de l'API (7,9 s à 10 utilisateurs, 18,4 s à 20) ; entre meta et le premier mot, il ne
+  reste que 1,3 à 1,7 s. Avant, la question attendait sans le savoir dans la file d'Ollama.
+- **Les attentes sont annoncées, pas raccourcies** : 6 questions sur 10 mises en file
+  (4 places), et chacune reçoit en 0,2 s sa position et une attente estimée. Avant la 7.2,
+  le premier évènement arrivait aussi vite (`meta`, 0,1 s, dès la recherche faite), mais il
+  ne disait rien de l'attente : suivaient 9 s de silence (10 utilisateurs) avant le premier
+  mot. Le premier mot arrive au même moment avant et après la 7.2 (9,2 s et 9,6 s à
+  10 utilisateurs) : la file informe, elle n'accélère pas.
+- **Vitesse d'écriture vue par l'utilisateur** : 113 tok/s seul, 20 à 25 tok/s dès 5
+  utilisateurs, bien moins que les 65 tok/s du benchmark Ollama à 4 requêtes. Ici, chaque
+  nouvelle question doit d'abord lire environ 2 500 tokens d'extraits, ce qui ralentit les
+  réponses en cours. Reste au-dessus de la vitesse de lecture (5 à 8 tok/s).

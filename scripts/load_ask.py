@@ -9,7 +9,9 @@ Mesures par question :
 - avant meta    : jusqu'à l'évènement meta (reformulation, recherche ou SQL faits) ;
 - premier mot   : jusqu'au premier morceau de réponse (ce que l'utilisateur ressent) ;
 - total         : jusqu'à l'évènement done ;
-- erreurs       : HTTP (503, 401…), évènement error, délai dépassé (--timeout).
+- erreurs       : HTTP (503, 401…), évènement error, délai dépassé (--timeout) ;
+- mises en file : questions qui ont reçu l'évènement queued (attente annoncée, phase 7.2) ;
+  « premier signe de vie » : premier évènement reçu, queued ou meta.
 
 Questions : eval/questions.csv (mode rag) ou eval/sql_questions.toml (mode sql), sinon une
 petite liste générique ; elles sont réparties entre les utilisateurs.
@@ -55,6 +57,8 @@ class Result:
     completion_tokens: int = 0
     error: str | None = None
     route: str | None = None
+    queued_s: float | None = None  # premier évènement queued (file d'attente, phase 7.2)
+    queued_position: int | None = None  # position annoncée à ce moment
 
 
 @dataclass
@@ -107,7 +111,10 @@ async def ask_one(
                         continue
                     data = json.loads(line[6:])
                     now = time.perf_counter() - start
-                    if event == "meta":
+                    if event == "queued" and result.queued_s is None:
+                        result.queued_s = now
+                        result.queued_position = data.get("position")
+                    elif event == "meta":
                         result.meta_s = now
                         conversation_id = data.get("conversation_id")
                         result.route = data.get("mode")
@@ -166,16 +173,18 @@ def _stats(values: list[float]) -> str:
 
 def table(levels: list[Level]) -> list[str]:
     lines = [
-        "| Utilisateurs | Questions | Erreurs | Avant meta (s) méd. / p95 | Premier mot (s)"
-        " méd. / p95 | Total (s) méd. / p95 | Questions / min | Vitesse d'écriture (tok/s)"
-        " méd. |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Utilisateurs | Questions | Erreurs | Mises en file | Premier signe de vie (s) méd."
+        " / p95 | Avant meta (s) méd. / p95 | Premier mot (s) méd. / p95 | Total (s) méd. / p95"
+        " | Questions / min | Vitesse d'écriture (tok/s) méd. |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for lv in levels:
         ok = [r for r in lv.results if r.error is None]
         speeds = [s for r in ok if (s := writing_speed(r)) is not None]
         lines.append(
             f"| {lv.users} | {len(lv.results)} | {len(lv.results) - len(ok)} "
+            f"| {sum(r.queued_s is not None for r in lv.results)} "
+            f"| {_stats([s for r in ok if (s := first_sign(r)) is not None])} "
             f"| {_stats([r.meta_s for r in ok if r.meta_s is not None])} "
             f"| {_stats([r.first_token_s for r in ok if r.first_token_s is not None])} "
             f"| {_stats([r.total_s for r in ok if r.total_s is not None])} "
@@ -183,6 +192,12 @@ def table(levels: list[Level]) -> list[str]:
             f"| {f'{statistics.median(speeds):.0f}' if speeds else '—'} |"
         )
     return lines
+
+
+def first_sign(r: Result) -> float | None:
+    """Premier évènement reçu : queued (mise en file annoncée) ou meta."""
+    times = [t for t in (r.queued_s, r.meta_s) if t is not None]
+    return min(times) if times else None
 
 
 def writing_speed(r: Result) -> float | None:

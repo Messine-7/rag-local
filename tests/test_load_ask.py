@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import load_ask  # noqa: E402
 
 SSE = (
+    'event: queued\ndata: {"position": 2, "wait_s": 1.5}\n\n'
     'event: meta\ndata: {"conversation_id": 7, "mode": "rag"}\n\n'
     'event: token\ndata: {"text": "Bon"}\n\n'
     'event: token\ndata: {"text": "jour"}\n\n'
@@ -46,6 +47,7 @@ def test_stream_is_measured_and_conversation_deleted():
     assert result.meta_s is not None and result.first_token_s is not None
     assert result.meta_s <= result.first_token_s <= result.total_s
     assert result.completion_tokens == 12 and result.route == "rag"
+    assert result.queued_position == 2 and result.queued_s <= result.meta_s
     assert deleted == ["/conversations/7"]
 
 
@@ -68,14 +70,21 @@ def test_table_and_errors():
     level = load_ask.Level(
         2,
         [
-            load_ask.Result(meta_s=0.5, first_token_s=1.0, total_s=4.0, completion_tokens=100),
+            load_ask.Result(
+                queued_s=0.3,
+                queued_position=1,
+                meta_s=0.5,
+                first_token_s=1.0,
+                total_s=4.0,
+                completion_tokens=100,
+            ),
             load_ask.Result(meta_s=0.7, first_token_s=3.0, total_s=6.0, completion_tokens=100),
             load_ask.Result(error="HTTP 503"),
         ],
         wall_s=10.0,
     )
     [_, _, row] = load_ask.table([level])
-    assert row == "| 2 | 3 | 1 | 0.6 / 0.7 | 2.0 / 3.0 | 5.0 / 6.0 | 12.0 | 33 |"
+    assert row == "| 2 | 3 | 1 | 1 | 0.5 / 0.7 | 0.6 / 0.7 | 2.0 / 3.0 | 5.0 / 6.0 | 12.0 | 33 |"
     assert load_ask.errors([level]) == ["- 2 utilisateurs : HTTP 503 × 1"]
 
 
