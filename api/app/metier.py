@@ -25,7 +25,8 @@ import hashlib
 import re
 import secrets
 import urllib.request
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -67,6 +68,10 @@ class QueryTimeout(MetierError):
     pass
 
 
+class MetierUnavailable(MetierError):
+    """Pas de base métier configurée, ou connexion impossible."""
+
+
 class QueryFailed(MetierError):
     """Erreur SQL (syntaxe, colonne inconnue…) : message à renvoyer au LLM pour corriger."""
 
@@ -88,6 +93,20 @@ class QueryResult:
     columns: list[str]
     rows: list[tuple]
     truncated: bool  # plus de max_rows lignes : seules les premières sont gardées
+
+
+@asynccontextmanager
+async def query_connection(url: str) -> AsyncIterator[psycopg.AsyncConnection]:
+    """Connexion de metier_query à la base métier (METIER_DATABASE_URL), hors transaction
+    (autocommit) : run_query ouvre la sienne."""
+    if not url:
+        raise MetierUnavailable("pas de base métier (METIER_DATABASE_URL)")
+    try:
+        conn = await psycopg.AsyncConnection.connect(url, autocommit=True, connect_timeout=5)
+    except psycopg.OperationalError as exc:
+        raise MetierUnavailable("base métier injoignable (METIER_DB_PASSWORD ?)") from exc
+    async with conn:
+        yield conn
 
 
 def owner_url(database_url: str, metier_database_url: str) -> str:

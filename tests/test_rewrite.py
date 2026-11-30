@@ -9,7 +9,7 @@ from app.rewrite import MAX_MESSAGE_CHARS, build_rewrite_messages, clean_rewrite
 
 
 def message(role: str, content: str) -> Message:
-    return Message(0, role, content, None, None, None, None, None, None, datetime.now(UTC))
+    return Message(0, role, content, None, None, None, None, None, None, None, datetime.now(UTC))
 
 
 @pytest.mark.parametrize(

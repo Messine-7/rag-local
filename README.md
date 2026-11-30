@@ -65,7 +65,7 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `POST /documents` | envoie un PDF à indexer (multipart, champs `file` et `collection`, `défaut` sinon) ; 202 : mis dans la file, 200 : déjà indexé ; droit d'écriture requis |
 | `GET /documents` | documents des collections accessibles, et état de leur ingestion |
 | `GET /collections` | collections accessibles, avec son droit (`read` ou `write`) |
-| `POST /ask` | question sur les documents accessibles (`question`, `conversation_id`, `model`, `collections`, `stream`) ; réponse en SSE avec citations `[n]` |
+| `POST /ask` | question sur les documents accessibles (`question`, `conversation_id`, `model`, `collections`, `stream`) ; réponse en SSE avec citations `[n]`. `mode: "sql"` : question sur la base métier (voir « Base métier ») |
 | `GET /conversations` / `GET /conversations/{id}` / `DELETE …` | ses conversations, une conversation avec ses messages, suppression |
 | `/admin/users`, `/admin/collections`, `/admin/groups…`, `/admin/sql/tables` | administration, réservée aux admins (voir « Gouvernance » et « Base métier ») |
 | `GET /admin/access-log` | journal d'accès, réservé aux admins (voir « Journal d'accès ») |
@@ -214,8 +214,8 @@ autre base : créer ses tables dans le schéma `public` de `metier`, puis `metie
 
 Une table interdite donne « permission denied », même cachée dans une chaîne
 (`query_to_xml('SELECT * FROM employee', …)`), et toute écriture est refusée. Chaque
-requête sera inscrite au journal d'accès **avant son exécution** (action `sql`, migration
-008 : rôle jetable et tables accordées), par la route de questions SQL (phase 6.3).
+requête est inscrite au journal d'accès **avant son exécution** (action `sql`, migration
+008 : rôle jetable et tables accordées, sans la question ni la requête).
 
 **Qui interroge quelles tables** : droits par groupe, dans la base du RAG (table
 `sql_grants`, [009_sql_grants.sql](api/app/migrations/009_sql_grants.sql)), comme pour les
@@ -234,6 +234,36 @@ listé, sans effet, et peut être retiré.
 `METIER_DB_PASSWORD` (`.env`) : mot de passe de `metier_query`, reposé à chaque démarrage de
 l'API ; absent sur la machine hôte, le Text-to-SQL est indisponible. `SQL_MAX_ROWS` (200) et
 `SQL_TIMEOUT_MS` (5000) bornent chaque requête.
+
+### Questions sur la base métier (`POST /ask`, `mode: "sql"`)
+
+```json
+{"question": "Quel est le chiffre d'affaires par pays ?", "mode": "sql"}
+```
+
+Dans l'ordre ([app/text_to_sql.py](api/app/text_to_sql.py)) :
+
+1. tables autorisées de l'appelant ; aucune → réponse directe, sans appel au modèle ;
+2. **schéma de ces tables seulement** (colonnes, types, descriptions, clés), lu dans le
+   catalogue : le modèle ne voit rien des autres tables ;
+3. le modèle écrit une requête (température 0) ; avec l'historique de la conversation et
+   les requêtes précédentes, pour les questions de suivi (« Et pour 2024 ? ») ;
+4. **vérification par sqlglot** : une seule instruction, `SELECT` seulement (ni `INTO` ni
+   CTE qui écrit), tables autorisées sans préfixe de schéma, pas de fonction dangereuse
+   (`pg_sleep`, `set_config`…), `LIMIT` imposé (`SQL_MAX_ROWS` + 1) ;
+5. trace `sql` validée **avant** l'exécution, sur sa propre transaction ;
+6. exécution sous un rôle jetable qui ne reçoit **que les tables lues** par la requête ;
+7. erreur SQL ou requête refusée par sqlglot → message renvoyé au modèle pour une nouvelle
+   tentative (`SQL_MAX_ATTEMPTS`, 2 par défaut) ; refus de Postgres ou délai dépassé : pas
+   de nouvelle tentative ;
+8. le modèle répond en français à partir du résultat (`SQL_PROMPT_ROWS` premières lignes) ;
+   résultat vide → réponse directe.
+
+La réponse (et l'évènement SSE `meta`) contient `sql` : requête exécutée, colonnes, lignes,
+`truncated`, tables lues, nombre d'essais, `error`. Le tout est gardé avec la conversation
+(migration 010). sqlglot n'est qu'une première barrière, qui donne au modèle un message
+clair : c'est Postgres qui applique les droits, même pour une requête que sqlglot
+comprendrait mal (`query_to_xml('SELECT * FROM salaire', …)` est refusé par Postgres).
 
 ## Consulter la base (DBeaver)
 

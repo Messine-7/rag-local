@@ -50,6 +50,7 @@ class Message:
     completion_tokens: int | None
     latency_ms: int | None
     search_query: str | None  # question reformulée pour la recherche (5.4)
+    sql: dict[str, Any] | None  # mode sql (6.3) : requête exécutée et résultat
     created_at: datetime
 
 
@@ -96,7 +97,7 @@ async def get_messages(
     async with conn.cursor(row_factory=class_row(Message)) as cur:
         await cur.execute(
             "SELECT * FROM (SELECT id, role, content, model, citations, prompt_tokens,"
-            " completion_tokens, latency_ms, search_query, created_at FROM messages"
+            " completion_tokens, latency_ms, search_query, sql, created_at FROM messages"
             " WHERE conversation_id = %s ORDER BY id DESC LIMIT %s) m ORDER BY id",
             (conversation_id, last),
         )
@@ -115,11 +116,12 @@ async def add_message(
     completion_tokens: int | None = None,
     latency_ms: int | None = None,
     search_query: str | None = None,
+    sql: dict[str, Any] | None = None,
 ) -> int:
     cur = await conn.execute(
         "INSERT INTO messages (conversation_id, role, content, model, citations, prompt_tokens,"
-        " completion_tokens, latency_ms, search_query)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        " completion_tokens, latency_ms, search_query, sql)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (
             conversation_id,
             role,
@@ -130,6 +132,7 @@ async def add_message(
             completion_tokens,
             latency_ms,
             search_query,
+            Jsonb(sql) if sql is not None else None,
         ),
     )
     row = await cur.fetchone()

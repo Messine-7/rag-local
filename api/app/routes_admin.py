@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from app.audit import Audit
 from app.auth import AdminUser, CallerDB, UserExists, create_user
 from app.config import Settings, get_settings
-from app.metier import BusinessTable, describe_tables
+from app.metier import BusinessTable, MetierUnavailable, describe_tables, query_connection
 
 router = APIRouter(prefix="/admin", tags=["administration"])
 
@@ -32,18 +32,11 @@ async def metier_db(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AsyncIterator[psycopg.AsyncConnection]:
     """Connexion de metier_query à la base métier (lecture du catalogue seulement), ou 503."""
-    if not settings.metier_database_url:
-        raise HTTPException(status_code=503, detail="pas de base métier (METIER_DATABASE_URL)")
     try:
-        conn = await psycopg.AsyncConnection.connect(
-            settings.metier_database_url, autocommit=True, connect_timeout=5
-        )
-    except psycopg.OperationalError as exc:
-        raise HTTPException(
-            status_code=503, detail="base métier injoignable (METIER_DB_PASSWORD ?)"
-        ) from exc
-    async with conn:
-        yield conn
+        async with query_connection(settings.metier_database_url) as conn:
+            yield conn
+    except MetierUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 MetierDB = Annotated[psycopg.AsyncConnection, Depends(metier_db)]

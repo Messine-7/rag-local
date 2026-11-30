@@ -56,6 +56,10 @@ class Settings:
     metier_db_password: str = ""  # posé sur metier_query au démarrage de l'API
     sql_max_rows: int = 200  # lignes gardées d'un résultat
     sql_timeout_ms: int = 5000  # au-delà, Postgres annule la requête
+    # Phase 6.3 : POST /ask en mode sql
+    sql_max_attempts: int = 2  # requête du LLM, puis une correction après une erreur
+    sql_max_tokens: int = 800  # longueur maximale d'une requête générée
+    sql_prompt_rows: int = 50  # lignes du résultat montrées au LLM pour la réponse
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -101,6 +105,9 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         metier_db_password=env.get("METIER_DB_PASSWORD", ""),
         sql_max_rows=int(env.get("SQL_MAX_ROWS", "200")),
         sql_timeout_ms=int(env.get("SQL_TIMEOUT_MS", "5000")),
+        sql_max_attempts=max(1, int(env.get("SQL_MAX_ATTEMPTS", "2"))),
+        sql_max_tokens=int(env.get("SQL_MAX_TOKENS", "800")),
+        sql_prompt_rows=int(env.get("SQL_PROMPT_ROWS", "50")),
     )
 
 

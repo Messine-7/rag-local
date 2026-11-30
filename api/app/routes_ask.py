@@ -1,6 +1,7 @@
-"""Questions sur les documents, et historique des conversations (phase 5.3).
+"""Questions sur les documents (phase 5.3) ou sur la base métier (phase 6.3), et historique
+des conversations.
 
-POST /ask, dans l'ordre :
+POST /ask, mode "rag" (par défaut), dans l'ordre :
 1. conversation reprise (conversation_id) ou créée ; question enregistrée ;
 2. question de suivi : reformulée pour se comprendre seule (phase 5.4, app.rewrite) ;
 3. embedding de cette question (bge-m3), puis recherche hybride parmi les chunks que
@@ -9,8 +10,13 @@ POST /ask, dans l'ordre :
 5. réponse du modèle au fil de l'eau (Server-Sent Events), puis enregistrée avec ses
    citations, ses tokens et sa durée.
 
+Mode "sql" : les étapes 2 et 3 sont remplacées par la génération et l'exécution d'une
+requête sur les tables autorisées de la base métier (app.text_to_sql) ; pas de
+reformulation, l'historique (requêtes précédentes comprises) est donné au LLM qui écrit le
+SQL. La requête, ses colonnes et ses lignes sont renvoyées et gardées avec la réponse.
+
 Évènements SSE (stream=true, par défaut) :
-  meta  {"conversation_id", "model", "search_query", "citations": [...]}
+  meta  {"conversation_id", "model", "mode", "search_query", "citations": [...], "sql"}
                                                             avant le premier mot
   token {"text"}                                            morceaux de la réponse
   done  {"message_id", "prompt_tokens", "completion_tokens", "latency_ms"}
@@ -18,22 +24,25 @@ POST /ask, dans l'ordre :
 stream=false : une seule réponse JSON, quand tout est fini (scripts, tests).
 """
 
+import dataclasses
 import json
 import time
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.audit import Audit
-from app.auth import CallerDB, CurrentCaller, caller_connection
+from app.audit import Audit, Auditor
+from app.auth import Caller, CallerDB, CurrentCaller, caller_connection
 from app.config import Settings, get_settings
 from app.conversations import (
     NO_PASSAGE_ANSWER,
+    Message,
     UnknownConversation,
     add_message,
     build_messages,
@@ -45,8 +54,31 @@ from app.conversations import (
     list_conversations,
 )
 from app.llm import LLMClient, LLMError, Usage, get_llm
+from app.metier import (
+    MetierUnavailable,
+    QueryDenied,
+    QueryFailed,
+    QueryTimeout,
+    UnknownTable,
+    allowed_tables,
+    new_grant,
+    query_connection,
+    run_query,
+)
 from app.retrieval import search
 from app.rewrite import rewrite_question
+from app.text_to_sql import (
+    EMPTY_ANSWER,
+    IMPOSSIBLE_ANSWER,
+    NO_TABLE_ANSWER,
+    InvalidQuery,
+    build_answer_messages,
+    build_sql_messages,
+    extract_sql,
+    result_rows,
+    schema_text,
+    validate,
+)
 
 router = APIRouter(tags=["questions"])
 
@@ -59,6 +91,9 @@ class AskRequest(BaseModel):
     conversation_id: int | None = Field(default=None, description="Absent : nouvelle conversation")
     model: str | None = Field(
         default=None, description="Un des modèles autorisés ; LLM_MODEL sinon"
+    )
+    mode: Literal["rag", "sql"] = Field(
+        default="rag", description="rag : documents ; sql : base métier (Text-to-SQL)"
     )
     collections: list[str] | None = Field(
         default=None, description="Limiter la recherche à ces collections (parmi les accessibles)"
@@ -77,13 +112,27 @@ class Citation(BaseModel):
     excerpt: str
 
 
+class SqlResult(BaseModel):
+    """Mode sql : la requête exécutée (ou la dernière essayée) et son résultat."""
+
+    query: str | None
+    columns: list[str] = []
+    rows: list[list[Any]] = []
+    truncated: bool = False  # plus de SQL_MAX_ROWS lignes : seules les premières sont gardées
+    tables: list[str] = []  # tables lues, accordées au rôle jetable
+    attempts: int
+    error: str | None = None  # requête refusée ou en échec
+
+
 class AskResponse(BaseModel):
     conversation_id: int
     message_id: int
     answer: str
     model: str
+    mode: str
     search_query: str | None  # question reformulée pour la recherche, si question de suivi
     citations: list[Citation]
+    sql: SqlResult | None
     prompt_tokens: int
     completion_tokens: int
     latency_ms: int
@@ -107,6 +156,7 @@ class MessageOut(BaseModel):
     completion_tokens: int | None
     latency_ms: int | None
     search_query: str | None
+    sql: SqlResult | None
     created_at: datetime
 
 
@@ -118,6 +168,23 @@ def _sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def _unavailable(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=503, detail=f"serveur de modèles indisponible : {exc}")
+
+
+@dataclass
+class Plan:
+    """Ce qu'il reste à faire après la recherche (rag) ou l'exécution du SQL (sql)."""
+
+    messages: list[dict[str, str]] | None  # prompt de la réponse ; None : réponse toute faite
+    fixed_answer: str | None = None  # réponse sans appel au modèle
+    citations: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    search_query: str | None = None
+    sql: dict[str, Any] | None = None
+    model_called: bool = False  # le modèle a servi (génération du SQL comprise)
+    usage: Usage = Usage(0, 0)  # tokens déjà consommés (génération du SQL)
+
+
 @router.post(
     "/ask",
     responses={
@@ -126,7 +193,7 @@ def _sse(event: str, data: dict[str, Any]) -> str:
             "content": {"text/event-stream": {}},
         },
         404: {"description": "conversation inconnue"},
-        503: {"description": "serveur de modèles indisponible"},
+        503: {"description": "serveur de modèles ou base métier indisponible"},
     },
 )
 async def ask(
@@ -138,7 +205,8 @@ async def ask(
     settings: Config,
     audit: Audit,
 ) -> Any:
-    """Pose une question sur les documents accessibles ; réponse avec citations [n]."""
+    """Pose une question sur les documents accessibles (réponse avec citations [n]), ou sur
+    les tables autorisées de la base métier (mode sql : requête et résultat joints)."""
     start = time.perf_counter()
     model = req.model or settings.llm_model
     if model not in settings.llm_allowed_models:
@@ -155,66 +223,36 @@ async def ask(
         conversation_id = await create_conversation(conn, caller.user.id, req.question.strip())
         history = []
 
-    # 2. Question de suivi : reformulée pour que la recherche la comprenne seule
-    search_query = None
-    if settings.ask_rewrite:
-        search_query = await rewrite_question(
-            llm,
-            req.question,
-            history,
-            model=settings.ask_rewrite_model or model,
-            max_tokens=settings.ask_rewrite_max_tokens,
-            reasoning_effort=settings.ask_reasoning_effort or None,
+    pool = request.app.state.pool
+    if req.mode == "sql":
+        plan = await _plan_sql(
+            req.question, history, conversation_id, model, conn, caller, audit, llm, settings, pool
         )
-    query = search_query or req.question
-
-    # 3. Passages utiles, parmi ceux que l'appelant peut lire
-    try:
-        [vector] = await llm.embed([query], model=settings.embed_model)
-    except LLMError as exc:
-        raise HTTPException(
-            status_code=503, detail=f"serveur de modèles indisponible : {exc}"
-        ) from exc
-    passages = await search(
-        conn,
-        question=query,
-        question_vector=vector,
-        top_k=settings.ask_top_k,
-        candidates=settings.ask_candidates,
-        collections=req.collections,
-    )
-    citations = citations_of(passages)
-    await add_message(conn, conversation_id, "user", req.question, search_query=search_query)
-    # Journal d'accès : ce qui a été lu, sans le texte de la question (conversations privées)
-    await audit(
-        "ask",
-        conversation_id=conversation_id,
-        model=model if passages else None,  # aucun passage : le modèle n'est pas appelé
-        collections_filter=req.collections,
-        collections=sorted({p.collection for p in passages}),
-        document_ids=sorted({p.document_id for p in passages}),
-        chunk_ids=[p.chunk_id for p in passages],
-        rewritten=search_query is not None,
-    )
+        await add_message(conn, conversation_id, "user", req.question)
+    else:
+        plan = await _plan_rag(req, history, conversation_id, model, conn, llm, settings, audit)
     # La transaction de la requête est validée ici, avant la réponse (Depends scope="function") :
     # la réponse du modèle est enregistrée ensuite, sur une autre connexion.
 
-    messages = build_messages(req.question, passages, history)
-    pool = request.app.state.pool
-
     async def answer() -> AsyncIterator[str | Usage]:
-        if not passages:  # rien d'accessible : pas d'appel au modèle, pas d'invention possible
-            yield NO_PASSAGE_ANSWER
+        if plan.messages is None:  # pas d'appel au modèle, pas d'invention possible
+            yield plan.fixed_answer or ""
             yield Usage(0, 0)
             return
         async for part in llm.stream_chat(
-            messages,
+            plan.messages,
             model=model,
             max_tokens=settings.ask_max_tokens,
             temperature=settings.ask_temperature,
             reasoning_effort=settings.ask_reasoning_effort or None,
         ):
             yield part
+
+    def total(usage: Usage) -> Usage:
+        return Usage(
+            plan.usage.prompt_tokens + usage.prompt_tokens,
+            plan.usage.completion_tokens + usage.completion_tokens,
+        )
 
     async def save_on(target: psycopg.AsyncConnection, text: str, usage: Usage) -> tuple[int, int]:
         latency_ms = round((time.perf_counter() - start) * 1000)
@@ -223,11 +261,12 @@ async def ask(
             conversation_id,
             "assistant",
             text,
-            model=model if passages else None,
-            citations=citations,
+            model=model if plan.model_called or plan.messages is not None else None,
+            citations=plan.citations if req.mode == "rag" else None,
             prompt_tokens=usage.prompt_tokens,
             completion_tokens=usage.completion_tokens,
             latency_ms=latency_ms,
+            sql=plan.sql,
         )
         return message_id, latency_ms
 
@@ -243,13 +282,11 @@ async def ask(
         try:
             async for part in answer():
                 if isinstance(part, Usage):
-                    usage = part
+                    usage = total(part)
                 else:
                     parts.append(part)
         except LLMError as exc:
-            raise HTTPException(
-                status_code=503, detail=f"serveur de modèles indisponible : {exc}"
-            ) from exc
+            raise _unavailable(exc) from exc
         text = "".join(parts)
         # Encore dans la requête : même connexion et même transaction que la question
         message_id, latency_ms = await save_on(conn, text, usage)
@@ -258,8 +295,10 @@ async def ask(
             message_id=message_id,
             answer=text,
             model=model,
-            search_query=search_query,
-            citations=[Citation(**c) for c in citations],
+            mode=req.mode,
+            search_query=plan.search_query,
+            citations=[Citation(**c) for c in plan.citations],
+            sql=SqlResult(**plan.sql) if plan.sql else None,
             prompt_tokens=usage.prompt_tokens,
             completion_tokens=usage.completion_tokens,
             latency_ms=latency_ms,
@@ -271,8 +310,10 @@ async def ask(
             {
                 "conversation_id": conversation_id,
                 "model": model,
-                "search_query": search_query,
-                "citations": citations,
+                "mode": req.mode,
+                "search_query": plan.search_query,
+                "citations": plan.citations,
+                "sql": plan.sql,
             },
         )
         parts: list[str] = []
@@ -280,7 +321,7 @@ async def ask(
         try:
             async for part in answer():
                 if isinstance(part, Usage):
-                    usage = part
+                    usage = total(part)
                 else:
                     parts.append(part)
                     yield _sse("token", {"text": part})
@@ -304,6 +345,179 @@ async def ask(
         # Ni cache ni mise en mémoire tampon par un proxy : chaque mot part tout de suite
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+async def _plan_rag(
+    req: AskRequest,
+    history: list[Message],
+    conversation_id: int,
+    model: str,
+    conn: psycopg.AsyncConnection,
+    llm: LLMClient,
+    settings: Settings,
+    audit: Auditor,
+) -> Plan:
+    """Mode rag : reformulation, recherche, question enregistrée, trace « ask »."""
+    # 2. Question de suivi : reformulée pour que la recherche la comprenne seule
+    search_query = None
+    if settings.ask_rewrite:
+        search_query = await rewrite_question(
+            llm,
+            req.question,
+            history,
+            model=settings.ask_rewrite_model or model,
+            max_tokens=settings.ask_rewrite_max_tokens,
+            reasoning_effort=settings.ask_reasoning_effort or None,
+        )
+    query = search_query or req.question
+
+    # 3. Passages utiles, parmi ceux que l'appelant peut lire
+    try:
+        [vector] = await llm.embed([query], model=settings.embed_model)
+    except LLMError as exc:
+        raise _unavailable(exc) from exc
+    passages = await search(
+        conn,
+        question=query,
+        question_vector=vector,
+        top_k=settings.ask_top_k,
+        candidates=settings.ask_candidates,
+        collections=req.collections,
+    )
+    await add_message(conn, conversation_id, "user", req.question, search_query=search_query)
+    # Journal d'accès : ce qui a été lu, sans le texte de la question (conversations privées)
+    await audit(
+        "ask",
+        conversation_id=conversation_id,
+        model=model if passages else None,  # aucun passage : le modèle n'est pas appelé
+        collections_filter=req.collections,
+        collections=sorted({p.collection for p in passages}),
+        document_ids=sorted({p.document_id for p in passages}),
+        chunk_ids=[p.chunk_id for p in passages],
+        rewritten=search_query is not None,
+    )
+    if not passages:  # rien d'accessible : pas d'appel au modèle
+        return Plan(messages=None, fixed_answer=NO_PASSAGE_ANSWER, search_query=search_query)
+    return Plan(
+        messages=build_messages(req.question, passages, history),
+        citations=citations_of(passages),
+        search_query=search_query,
+    )
+
+
+async def _plan_sql(
+    question: str,
+    history: list[Message],
+    conversation_id: int,
+    model: str,
+    conn: psycopg.AsyncConnection,
+    caller: Caller,
+    audit: Auditor,
+    llm: LLMClient,
+    settings: Settings,
+    pool: Any,
+) -> Plan:
+    """Mode sql : tables autorisées, schéma, génération et validation de la requête, trace
+    « sql » validée avant chaque exécution, exécution ; une erreur SQL est renvoyée au LLM
+    pour une nouvelle tentative (SQL_MAX_ATTEMPTS)."""
+    reasoning = settings.ask_reasoning_effort or None
+    try:
+        async with query_connection(settings.metier_database_url) as metier:
+            tables = await allowed_tables(conn, metier, is_admin=caller.user.is_admin)
+            if not tables:
+                return Plan(messages=None, fixed_answer=NO_TABLE_ANSWER)
+            schema = await schema_text(metier, tables)
+
+            usage = Usage(0, 0)
+            failures: list[tuple[str, str]] = []
+
+            def finish(*, messages: list[dict[str, str]] | None = None, **kw: Any) -> Plan:
+                # Le modèle a écrit au moins une requête : ses tokens comptent
+                return Plan(messages=messages, model_called=True, usage=usage, **kw)
+
+            for attempt in range(1, settings.sql_max_attempts + 1):
+                try:
+                    generation = await llm.chat(
+                        build_sql_messages(question, schema, history, failures),
+                        model=model,
+                        max_tokens=settings.sql_max_tokens,
+                        temperature=0.0,
+                        reasoning_effort=reasoning,
+                    )
+                except LLMError as exc:
+                    raise _unavailable(exc) from exc
+                usage = Usage(
+                    usage.prompt_tokens + generation.prompt_tokens,
+                    usage.completion_tokens + generation.completion_tokens,
+                )
+                proposed = extract_sql(generation.text)
+                if proposed is None:
+                    return finish(fixed_answer=IMPOSSIBLE_ANSWER)
+                try:
+                    valid = validate(proposed, tables, max_rows=settings.sql_max_rows)
+                except InvalidQuery as exc:
+                    failures.append((proposed, str(exc)))
+                    continue
+
+                # Rôle jetable : seulement les tables que la requête lit
+                grant = new_grant(valid.tables)
+                # Trace validée AVANT l'exécution, sur sa propre connexion : elle reste même
+                # si la requête échoue ou si l'API s'arrête pendant l'exécution
+                async with caller_connection(pool, caller.token_hash) as log_conn:
+                    await dataclasses.replace(audit, conn=log_conn)(
+                        "sql",
+                        conversation_id=conversation_id,
+                        model=model,
+                        attempt=attempt,
+                        **grant.trace(),
+                    )
+                sql: dict[str, Any] = {
+                    "query": valid.sql,
+                    "tables": list(valid.tables),
+                    "attempts": attempt,
+                }
+                try:
+                    result = await run_query(
+                        metier,
+                        grant,
+                        valid.sql,
+                        max_rows=settings.sql_max_rows,
+                        timeout_ms=settings.sql_timeout_ms,
+                    )
+                except QueryFailed as exc:
+                    failures.append((valid.sql, str(exc)))
+                    continue
+                except (QueryDenied, QueryTimeout, UnknownTable) as exc:
+                    # Pas de nouvelle tentative : refusée par Postgres, ou trop longue
+                    sql["error"] = str(exc)
+                    answer = f"La requête n'a pas pu être exécutée : {exc}"
+                    return finish(fixed_answer=answer, sql=sql)
+
+                rows = result_rows(result)
+                sql |= {"columns": result.columns, "rows": rows, "truncated": result.truncated}
+                if not rows:
+                    return finish(fixed_answer=EMPTY_ANSWER, sql=sql)
+                messages = build_answer_messages(
+                    question,
+                    valid.sql,
+                    result.columns,
+                    rows,
+                    truncated=result.truncated,
+                    prompt_rows=settings.sql_prompt_rows,
+                    history=history,
+                )
+                return finish(messages=messages, sql=sql)
+    except MetierUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    # Aucune requête valable après toutes les tentatives
+    last_query, last_error = failures[-1]
+    answer = (
+        f"Je n'ai pas réussi à écrire une requête valable ({len(failures)} essai(s)). "
+        f"Dernière erreur : {last_error}"
+    )
+    sql = {"query": last_query, "attempts": len(failures), "error": last_error}
+    return finish(fixed_answer=answer, sql=sql)
 
 
 @router.get("/conversations")
