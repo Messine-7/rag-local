@@ -313,6 +313,10 @@ tailscale serve --bg --tcp=5433 tcp://127.0.0.1:5433    # Windows, PowerShell
 DBeaver : hôte `<machine-hôte>.<tailnet>.ts.net`, port `5433`, base `rag`, utilisateur
 `dbeaver`. Relancer `create-db-reader` sur le même nom change son mot de passe.
 
+Utilisateurs : ouvrir la vue `users_public` plutôt que la table `users`. L'onglet *Données*
+de DBeaver lance `SELECT *`, refusé sur `users` à cause de la colonne `password_hash` ; la vue
+montre les mêmes colonnes sans elle.
+
 Le même compte lit toute la base métier `metier`, toujours sans rien écrire : `load-chinook`
 et `metier-roles` donnent à `rag_readonly` la connexion et tous les rôles `metier_t_<table>`.
 Pour voir les deux bases sous une seule connexion : *Modifier la connexion* → onglet

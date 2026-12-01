@@ -28,6 +28,18 @@ def test_reader_can_read_documents_and_users(as_reader):
     assert as_reader("SELECT id, username, is_admin FROM users") == []
 
 
+def test_reader_can_select_star_from_users_public(as_reader, sql):
+    """Vue users_public (migration 011) : « SELECT * » de DBeaver, sans password_hash."""
+    sql("INSERT INTO users (username, password_hash) VALUES ('bob', 'secret')")
+    rows = as_reader("SELECT * FROM users_public")
+    assert [row[1] for row in rows] == ["bob"]
+    assert "secret" not in rows[0]
+    columns = as_reader(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'users_public'"
+    )
+    assert "password_hash" not in {c for (c,) in columns}
+
+
 @pytest.mark.parametrize(
     "statement",
     [
