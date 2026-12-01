@@ -87,12 +87,19 @@ def load_questions(mode: str) -> list[str]:
 
 
 async def ask_one(
-    client: httpx.AsyncClient, question: str, mode: str, model: str | None, timeout: float
+    client: httpx.AsyncClient,
+    question: str,
+    mode: str,
+    model: str | None,
+    timeout: float,
+    collections: list[str] | None = None,
 ) -> Result:
     result = Result()
     payload: dict = {"question": question, "mode": mode}
     if model:
         payload["model"] = model
+    if collections:
+        payload["collections"] = collections
     start = time.perf_counter()
     conversation_id = None
     try:
@@ -154,7 +161,9 @@ async def run_level(
             for k in range(per_user):
                 question = questions[(u * per_user + k) % len(questions)]
                 level.results.append(
-                    await ask_one(client, question, args.mode, args.model, args.timeout)
+                    await ask_one(
+                        client, question, args.mode, args.model, args.timeout, args.collections
+                    )
                 )
 
         start = time.perf_counter()
@@ -235,6 +244,9 @@ async def main() -> None:
     parser.add_argument("--model", help="modèle (défaut : celui de l'API)")
     parser.add_argument("--timeout", type=float, default=300.0, help="délai max par question (s)")
     parser.add_argument("--pause", type=float, default=5.0, help="pause entre deux paliers (s)")
+    parser.add_argument(
+        "--collections", nargs="+", help="limiter la recherche à ces collections (défaut : toutes)"
+    )
     args = parser.parse_args()
     if not args.token:
         parser.error("jeton requis : --token ou variable RAG_TOKEN")
@@ -250,7 +262,8 @@ async def main() -> None:
     lines = [
         f"# Test de charge de POST /ask ({datetime.now():%Y-%m-%d %H:%M})",
         "",
-        f"- API : {args.url} ; mode {args.mode} ; modèle : {args.model or 'défaut de l API'}",
+        f"- API : {args.url} ; mode {args.mode} ; modèle : {args.model or 'défaut de l API'}"
+        + (f" ; collections : {', '.join(args.collections)}" if args.collections else ""),
         f"- {args.questions} questions par utilisateur, {len(questions)} questions différentes",
         "",
         *table(levels),

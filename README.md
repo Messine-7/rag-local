@@ -62,7 +62,7 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `GET /auth/api-keys` / `DELETE /auth/api-keys/{id}` | liste ou révoque ses clés API |
 | `POST /llm/generate` | génère une réponse à un prompt (`prompt`, `model`, `max_tokens`) — phase 3, remplacé par `/ask` en phase 5 |
 | `POST /llm/embed` | embeddings d'une liste de textes (`texts`) — phase 3 |
-| `POST /documents` | envoie un PDF à indexer (multipart, champs `file` et `collection`, `défaut` sinon) ; 202 : mis dans la file, 200 : déjà indexé ; droit d'écriture requis |
+| `POST /documents` | envoie un PDF à indexer (multipart, champs `file` et `collection`, `défaut` sinon, et `ingest` : `now` par défaut, ou `night` pour attendre la fenêtre de nuit) ; 202 : mis dans la file, 200 : déjà indexé ; droit d'écriture requis (voir « Ingestion des PDF ») |
 | `GET /documents` | documents des collections accessibles, et état de leur ingestion |
 | `GET /collections` | collections accessibles, avec son droit (`read` ou `write`) |
 | `POST /ask` | question sur les documents accessibles (`question`, `conversation_id`, `model`, `collections`, `stream`) ; réponse en SSE avec citations `[n]`. `mode: "sql"` : question sur la base métier, `"auto"` : le modèle choisit (voir « Base métier ») |
@@ -339,6 +339,19 @@ En cas d'échec : PDF illisible ou sans texte (scanné : pas d'OCR) → `failed`
 erreur temporaire (Ollama indisponible) → nouvel essai après 1 puis 2 minutes, `failed` au
 3ᵉ échec. Renvoyer un PDF en échec le remet dans la file. Un job resté `running` plus de
 15 minutes (worker arrêté net) est remis dans la file.
+
+**Ingestion de nuit (phase 7.4).** Les embeddings de l'ingestion partagent le GPU avec les
+réponses et les ralentissent de moitié ou plus pendant qu'elle tourne
+([mesure](docs/benchmarks/2026-12-01-charge-ingestion.md)). Un envoi avec `ingest=night`
+attend donc la fenêtre de nuit `INGEST_WINDOW` (01:00-06:00, heure de `INGEST_TIMEZONE`,
+Europe/Paris) ; la réponse donne l'heure prévue (`scheduled_for`). Sans précision, le PDF est
+indexé tout de suite (`INGEST_DEFAULT=now`), avant les documents de nuit ; renvoyer avec
+`ingest=now` un PDF qui attend la nuit le fait passer tout de suite. Un document commencé juste
+avant la fin de la fenêtre est fini ; les suivants attendent la nuit d'après.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -F "file=@rapport.pdf" -F "ingest=night" https://<machine-hôte>/documents
+```
 
 Schéma : [api/app/migrations/](api/app/migrations/), fichiers SQL appliqués dans l'ordre au
 démarrage de l'API et du worker (table `schema_migrations`). Une migration appliquée ne se

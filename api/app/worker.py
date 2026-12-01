@@ -41,20 +41,27 @@ class Job:
     attempts: int  # essais, celui-ci compris
 
 
-async def claim_job(conn: psycopg.AsyncConnection) -> Job | None:
-    """Prend le plus ancien job prêt, sans jamais prendre celui d'un autre worker."""
+async def claim_job(conn: psycopg.AsyncConnection, settings: Settings) -> Job | None:
+    """Prend le plus ancien job prêt, sans jamais prendre celui d'un autre worker.
+
+    Phase 7.4 : un document « night » n'est pris que fenêtre de nuit ouverte (INGEST_WINDOW) ;
+    les documents « now » passent toujours devant. Un document commencé juste avant la
+    fermeture est fini ; les suivants attendent la nuit d'après.
+    """
     cur = await conn.execute(
         """
         UPDATE jobs SET status = 'running', started_at = now(), attempts = attempts + 1
         WHERE id = (
-            SELECT id FROM jobs
-            WHERE status = 'pending' AND run_after <= now()
-            ORDER BY run_after, id
-            FOR UPDATE SKIP LOCKED
+            SELECT j.id FROM jobs j JOIN documents d ON d.id = j.document_id
+            WHERE j.status = 'pending' AND j.run_after <= now()
+              AND (d.ingest = 'now' OR rag_ingest_window_open(%s, %s, %s))
+            ORDER BY d.ingest = 'night', j.run_after, j.id
+            FOR UPDATE OF j SKIP LOCKED
             LIMIT 1
         )
         RETURNING id, document_id, attempts
-        """
+        """,
+        (settings.ingest_window_start, settings.ingest_window_stop, settings.ingest_timezone),
     )
     row = await cur.fetchone()
     return Job(*row) if row else None
@@ -173,7 +180,7 @@ async def run_once(conn: psycopg.AsyncConnection, embedder: Embedder, settings: 
 
     La connexion doit être en autocommit : la prise du job est validée tout de suite.
     """
-    job = await claim_job(conn)
+    job = await claim_job(conn, settings)
     if job is None:
         return False
     await conn.execute(
@@ -211,7 +218,13 @@ async def main() -> None:
         settings.database_url, autocommit=True
     ) as conn:
         await migrate(conn)
-        log.info("worker prêt (modèle d'embeddings : %s)", settings.embed_model)
+        log.info(
+            "worker prêt (modèle d'embeddings : %s ; documents « night » de %s à %s, %s)",
+            settings.embed_model,
+            settings.ingest_window_start.strftime("%H:%M"),
+            settings.ingest_window_stop.strftime("%H:%M"),
+            settings.ingest_timezone,
+        )
         last_stale_check = 0.0
         while not stop.is_set():
             if time.monotonic() - last_stale_check > 60:

@@ -1,5 +1,8 @@
 """Envoi de PDF à indexer, suivi de leur ingestion (phase 4), et collections (phase 5.2).
 
+Phase 7.4 : avec ingest="night", un PDF attend la fenêtre de nuit (INGEST_WINDOW) pour ne
+pas ralentir les réponses ; scheduled_for donne l'heure prévue.
+
 L'API ne fait que ranger le fichier et créer un job : le worker (app/worker.py) fait le
 travail lourd (lecture, découpage, embeddings), sans ralentir les questions.
 
@@ -11,7 +14,7 @@ import hashlib
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel
@@ -29,6 +32,7 @@ from app.documents import (
     get_document,
     list_collections,
     list_documents,
+    next_ingest_window,
 )
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -46,6 +50,10 @@ class DocumentOut(BaseModel):
     size_bytes: int
     pages: int | None
     status: str  # pending → processing → ready, ou failed (voir error)
+    ingest: str  # now : tout de suite ; night : à la prochaine fenêtre de nuit
+    # En attente de la nuit : début prévu de l'ingestion (maintenant si la fenêtre est
+    # ouverte) ; null sinon
+    scheduled_for: datetime | None = None
     error: str | None
     chunks: int
     uploaded_by: str | None  # utilisateur qui l'a envoyé
@@ -53,8 +61,16 @@ class DocumentOut(BaseModel):
     updated_at: datetime
 
     @classmethod
-    def of(cls, document: Document) -> "DocumentOut":
-        return cls(**document.__dict__)
+    def of(cls, document: Document, night_start: datetime | None = None) -> "DocumentOut":
+        waits = document.status == "pending" and document.ingest == "night"
+        return cls(**document.__dict__, scheduled_for=night_start if waits else None)
+
+
+async def _night_start(conn, settings: Settings, documents: list[Document]) -> datetime | None:
+    """Prochaine fenêtre de nuit, calculée seulement si un document l'attend."""
+    if any(d.status == "pending" and d.ingest == "night" for d in documents):
+        return await next_ingest_window(conn, settings)
+    return None
 
 
 class CollectionOut(BaseModel):
@@ -80,9 +96,20 @@ async def upload_document(
     user: CurrentUser,
     audit: Audit,
     collection: Annotated[str, Form()] = DEFAULT_COLLECTION,
+    ingest: Annotated[
+        Literal["now", "night"] | None,
+        Form(
+            description="now : indexer tout de suite ; night : à la fenêtre de nuit "
+            "(défaut : INGEST_DEFAULT)"
+        ),
+    ] = None,
 ) -> DocumentOut:
     """Envoie un PDF à indexer dans une collection (droit d'écriture requis). Répond 202 dès
-    que le PDF est dans la file d'ingestion ; suivre son état avec GET /documents/{id}."""
+    que le PDF est dans la file d'ingestion ; suivre son état avec GET /documents/{id}.
+    Par défaut, l'ingestion se fait tout de suite ; ingest=night pour attendre la nuit
+    (heure prévue : scheduled_for).
+    Renvoyer avec ingest=now un PDF qui attend la nuit le fait passer tout de suite."""
+    ingest = ingest or settings.ingest_default
     try:
         await check_can_write(conn, collection)  # avant d'écrire quoi que ce soit sur le disque
     except UnknownCollection as exc:
@@ -127,6 +154,7 @@ async def upload_document(
         size_bytes=size,
         created_by=user.id,
         collection=collection,
+        ingest=ingest,
     )
     await audit(
         "document_upload",
@@ -135,26 +163,29 @@ async def upload_document(
         filename=filename,
         size_bytes=size,
         queued=queued,  # false : déjà indexé, rien n'est refait
+        ingest=ingest,
     )
     if not queued:
         response.status_code = 200
-    return DocumentOut.of(document)
+    return DocumentOut.of(document, await _night_start(conn, settings, [document]))
 
 
 @router.get("")
-async def list_all(conn: CallerDB) -> list[DocumentOut]:
+async def list_all(conn: CallerDB, settings: Config) -> list[DocumentOut]:
     """Documents des collections accessibles, du plus récent au plus ancien."""
-    return [DocumentOut.of(d) for d in await list_documents(conn)]
+    documents = await list_documents(conn)
+    night_start = await _night_start(conn, settings, documents)
+    return [DocumentOut.of(d, night_start) for d in documents]
 
 
 @router.get("/{document_id}")
-async def get_one(document_id: int, conn: CallerDB) -> DocumentOut:
+async def get_one(document_id: int, conn: CallerDB, settings: Config) -> DocumentOut:
     """État d'un document : statut d'ingestion, nombre de pages et de chunks, erreur.
     404 aussi pour un document d'une collection inaccessible (son existence n'est pas révélée)."""
     document = await get_document(conn, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail="document inconnu")
-    return DocumentOut.of(document)
+    return DocumentOut.of(document, await _night_start(conn, settings, [document]))
 
 
 @collections_router.get("")

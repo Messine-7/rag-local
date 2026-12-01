@@ -14,6 +14,11 @@ x-app-env: &app-env
   # metier_query (mot de passe reposé au démarrage de l'API). Son nom sert aussi à app.admin.
   METIER_DB_PASSWORD: ${METIER_DB_PASSWORD:-metierdev}
   METIER_DATABASE_URL: postgresql://metier_query:${METIER_DB_PASSWORD:-metierdev}@db:5432/metier
+  # Ingestion de nuit (phase 7.4) : un envoi avec ingest=night attend la fenêtre INGEST_WINDOW
+  # (heure locale de INGEST_TIMEZONE) ; l'API annonce l'heure, le worker s'y tient.
+  INGEST_DEFAULT: ${INGEST_DEFAULT:-now}
+  INGEST_WINDOW: ${INGEST_WINDOW:-01:00-06:00}
+  INGEST_TIMEZONE: ${INGEST_TIMEZONE:-Europe/Paris}
 
 services:
   api:

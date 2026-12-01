@@ -3,11 +3,13 @@
 Base de test : voir conftest.py (ignorés sans TEST_DATABASE_URL).
 """
 
+from datetime import UTC, datetime, time, timedelta
+
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import get_settings
+from app.config import get_settings, load_settings
 from app.db import migrate
 from app.llm import LLMError
 from app.worker import run_once
@@ -139,3 +141,130 @@ def test_failed_document_can_be_sent_again(client, worker):
 
 def test_migrations_are_applied_once(anon_client, run_db):
     assert run_db(migrate) == []
+
+
+# --- Ingestion de nuit (phase 7.4) --------------------------------------------------------
+
+
+def window(open_now: bool) -> str:
+    """Fenêtre INGEST_WINDOW (en UTC) ouverte ou fermée en ce moment."""
+    now = datetime.now(UTC)
+    if open_now:
+        start, stop = now - timedelta(hours=1), now + timedelta(hours=1)
+    else:
+        start, stop = now + timedelta(hours=1), now + timedelta(hours=2)
+    return f"{start:%H:%M}-{stop:%H:%M}"
+
+
+@pytest.fixture
+def night(monkeypatch):
+    """night(open_now) : envois « night » par défaut, fenêtre ouverte ou fermée."""
+
+    def set_window(open_now: bool) -> None:
+        monkeypatch.setenv("INGEST_DEFAULT", "night")
+        monkeypatch.setenv("INGEST_WINDOW", window(open_now))
+        monkeypatch.setenv("INGEST_TIMEZONE", "UTC")
+        get_settings.cache_clear()
+
+    return set_window
+
+
+def test_upload_waits_for_the_night_by_default(client, night, worker):
+    night(open_now=False)
+    body = upload(client, make_pdf("Bonjour")).json()
+    assert body["ingest"] == "night"
+    scheduled = datetime.fromisoformat(body["scheduled_for"])
+    assert timedelta(minutes=59) < scheduled - datetime.now(UTC) < timedelta(hours=1, minutes=1)
+    assert worker(FakeEmbedder()) is False  # fenêtre fermée : rien n'est pris
+    listed = client.get("/documents").json()[0]
+    assert (listed["status"], listed["scheduled_for"]) == ("pending", body["scheduled_for"])
+
+
+def test_night_document_is_indexed_when_the_window_opens(client, night, worker):
+    night(open_now=False)
+    doc_id = upload(client, make_pdf("Bonjour")).json()["id"]
+    night(open_now=True)
+    assert worker(FakeEmbedder()) is True
+    body = client.get(f"/documents/{doc_id}").json()
+    assert (body["status"], body["scheduled_for"]) == ("ready", None)
+
+
+def test_now_is_indexed_at_once_and_goes_first(client, night, worker, sql):
+    night(open_now=True)
+    night_id = upload(client, make_pdf("La nuit")).json()["id"]
+    now = client.post(
+        "/documents",
+        files={"file": ("vite.pdf", make_pdf("Tout de suite"), "application/pdf")},
+        data={"ingest": "now"},
+    ).json()
+    assert (now["ingest"], now["scheduled_for"]) == ("now", None)
+    worker(FakeEmbedder())
+    statuses = dict(sql("SELECT id, status FROM documents"))
+    assert statuses == {now["id"]: "ready", night_id: "pending"}
+
+
+def test_sending_again_with_now_skips_the_night(client, night, worker):
+    night(open_now=False)
+    pdf = make_pdf("Bonjour")
+    doc_id = upload(client, pdf).json()["id"]
+    again = client.post(
+        "/documents",
+        files={"file": ("rapport.pdf", pdf, "application/pdf")},
+        data={"ingest": "now"},
+    )
+    assert again.status_code == 200
+    assert (again.json()["id"], again.json()["ingest"]) == (doc_id, "now")
+    assert again.json()["scheduled_for"] is None
+    assert worker(FakeEmbedder()) is True
+
+
+def test_rejects_unknown_ingest_choice(client):
+    response = client.post(
+        "/documents",
+        files={"file": ("x.pdf", make_pdf("Bonjour"), "application/pdf")},
+        data={"ingest": "demain"},
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("start", "stop", "at", "expected"),
+    [
+        ("01:00", "06:00", "03:00", True),
+        ("01:00", "06:00", "06:00", False),  # fin exclue
+        ("01:00", "06:00", "12:00", False),
+        ("23:00", "05:00", "00:30", True),  # passage de minuit
+        ("23:00", "05:00", "23:00", True),
+        ("23:00", "05:00", "12:00", False),
+    ],
+)
+def test_window_open(sql, start, stop, at, expected):
+    # Même calcul que rag_ingest_window_open, à une heure donnée plutôt qu'à now()
+    rows = sql(
+        "SELECT CASE WHEN %s::time < %s::time THEN t >= %s::time AND t < %s::time"
+        " ELSE t >= %s::time OR t < %s::time END FROM (SELECT %s::time AS t) s",
+        (start, stop, start, stop, start, stop, at),
+    )
+    assert rows == [(expected,)]
+    # Et la fonction elle-même, pour une fenêtre ouverte et une fermée en ce moment
+    query = "SELECT rag_ingest_window_open(%s, %s, 'UTC')"
+    assert sql(query, tuple(window(True).split("-"))) == [(True,)]
+    assert sql(query, tuple(window(False).split("-"))) == [(False,)]
+
+
+def test_ingest_settings():
+    settings = load_settings({})
+    assert settings.ingest_default == "now"
+    assert (settings.ingest_window_start, settings.ingest_window_stop) == (time(1), time(6))
+    assert settings.ingest_timezone == "Europe/Paris"
+    custom = load_settings({"INGEST_DEFAULT": " NIGHT ", "INGEST_WINDOW": "23:30 - 05:00"})
+    assert custom.ingest_default == "night"
+    assert (custom.ingest_window_start, custom.ingest_window_stop) == (time(23, 30), time(5))
+    invalid = (
+        {"INGEST_DEFAULT": "demain"},
+        {"INGEST_WINDOW": "1h-6h"},
+        {"INGEST_WINDOW": "02:00-02:00"},
+    )
+    for env in invalid:
+        with pytest.raises(ValueError):
+            load_settings(env)

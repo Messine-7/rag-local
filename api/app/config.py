@@ -6,6 +6,7 @@ Changer de modèle ou de serveur de modèles ne demande que de changer ces varia
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import time
 from functools import lru_cache
 
 
@@ -66,6 +67,15 @@ class Settings:
     # Phase 7.2 : file d'attente devant le serveur de modèles (app.llm_queue)
     llm_max_concurrent: int = 4  # questions traitées à la fois : comme OLLAMA_NUM_PARALLEL
     llm_max_queue: int = 30  # questions en attente au plus ; au-delà, 503 et Retry-After
+    # Phase 7.4 : ingestion de nuit. Choix par défaut d'un envoi de PDF (night : attendre la
+    # fenêtre, now : tout de suite), et fenêtre [début, fin[ en heure locale du fuseau donné.
+    ingest_default: str = "now"
+    ingest_window_start: time = time(1, 0)
+    ingest_window_stop: time = time(6, 0)
+    ingest_timezone: str = "Europe/Paris"
+
+
+INGEST_CHOICES = ("now", "night")
 
 
 def _mode(value: str) -> str:
@@ -73,6 +83,24 @@ def _mode(value: str) -> str:
     if mode not in ("rag", "sql", "auto"):
         raise ValueError(f"ASK_DEFAULT_MODE : rag, sql ou auto, pas {value!r}")
     return mode
+
+
+def _ingest(value: str) -> str:
+    choice = value.strip().lower()
+    if choice not in INGEST_CHOICES:
+        raise ValueError(f"INGEST_DEFAULT : now ou night, pas {value!r}")
+    return choice
+
+
+def _window(value: str) -> tuple[time, time]:
+    """« 01:00-06:00 » → (01:00, 06:00) ; la fin peut passer minuit (« 23:00-05:00 »)."""
+    try:
+        start, stop = (time.fromisoformat(part.strip()) for part in value.split("-"))
+    except ValueError as exc:
+        raise ValueError(f"INGEST_WINDOW : HH:MM-HH:MM, pas {value!r}") from exc
+    if start == stop:
+        raise ValueError(f"INGEST_WINDOW : fenêtre vide ({value!r})")
+    return start, stop
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -86,6 +114,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     ]
     if model not in allowed:
         allowed.insert(0, model)  # le modèle par défaut est toujours autorisé
+    window_start, window_stop = _window(env.get("INGEST_WINDOW", "01:00-06:00"))
     return Settings(
         llm_base_url=env.get("LLM_BASE_URL", "http://ollama:11434/v1"),
         llm_api_key=env.get("LLM_API_KEY", "ollama"),  # ignorée par Ollama, exigée par le client
@@ -124,6 +153,10 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         ask_default_mode=_mode(env.get("ASK_DEFAULT_MODE", "rag")),
         llm_max_concurrent=max(1, int(env.get("LLM_MAX_CONCURRENT", "4"))),
         llm_max_queue=max(0, int(env.get("LLM_MAX_QUEUE", "30"))),
+        ingest_default=_ingest(env.get("INGEST_DEFAULT", "now")),
+        ingest_window_start=window_start,
+        ingest_window_stop=window_stop,
+        ingest_timezone=env.get("INGEST_TIMEZONE", "Europe/Paris"),
     )
 
 
