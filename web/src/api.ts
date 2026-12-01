@@ -1,0 +1,114 @@
+// Appels à l'API, à la même adresse que l'interface. Le jeton de session est dans un cookie
+// HttpOnly posé par /auth/login (cookie: true) : le JavaScript ne le voit jamais. Toute
+// requête qui modifie porte l'en-tête X-RAG-CSRF, exigé par l'API avec le cookie.
+
+import { SseParser, type SseEvent } from "./sse";
+import type {
+  AskMode,
+  Collection,
+  ConversationDetail,
+  ConversationSummary,
+  DocumentInfo,
+  IngestChoice,
+  User,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function headersFor(init: RequestInit): Headers {
+  const headers = new Headers(init.headers);
+  if (UNSAFE.has((init.method ?? "GET").toUpperCase())) headers.set("X-RAG-CSRF", "1");
+  // FormData (envoi de fichier) : le navigateur pose lui-même le Content-Type multipart
+  if (typeof init.body === "string") headers.set("Content-Type", "application/json");
+  return headers;
+}
+
+async function errorOf(response: Response): Promise<ApiError> {
+  let message = response.statusText || `erreur ${response.status}`;
+  try {
+    const body = await response.json();
+    if (typeof body.detail === "string") message = body.detail;
+    else if (body.detail) message = JSON.stringify(body.detail);
+  } catch {
+    // corps vide ou pas en JSON : on garde le statut
+  }
+  return new ApiError(response.status, message);
+}
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: headersFor(init),
+    credentials: "same-origin",
+  });
+  if (!response.ok) throw await errorOf(response);
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export const login = (username: string, password: string) =>
+  request<{ expires_at: string | null }>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password, cookie: true }),
+  });
+
+export const logout = () => request<void>("/auth/logout", { method: "POST" });
+
+export const me = () => request<User>("/auth/me");
+
+export const listConversations = () => request<ConversationSummary[]>("/conversations");
+
+export const getConversation = (id: number) =>
+  request<ConversationDetail>(`/conversations/${id}`);
+
+export const deleteConversation = (id: number) =>
+  request<void>(`/conversations/${id}`, { method: "DELETE" });
+
+export const listCollections = () => request<Collection[]>("/collections");
+
+export const getDocument = (id: number) => request<DocumentInfo>(`/documents/${id}`);
+
+/** Envoie un PDF à indexer : tout de suite (now) ou à la fenêtre de nuit (night). */
+export function uploadDocument(file: File, collection: string, ingest: IngestChoice) {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("collection", collection);
+  form.append("ingest", ingest);
+  return request<DocumentInfo>("/documents", { method: "POST", body: form });
+}
+
+export interface AskBody {
+  question: string;
+  conversation_id: number | null;
+  mode: AskMode;
+}
+
+/** POST /ask en streaming : évènements queued, meta, token, done ou error, au fil de l'eau. */
+export async function* askStream(body: AskBody, signal: AbortSignal): AsyncGenerator<SseEvent> {
+  const init: RequestInit = { method: "POST", body: JSON.stringify({ ...body, stream: true }) };
+  const response = await fetch("/ask", {
+    ...init,
+    headers: headersFor(init),
+    credentials: "same-origin",
+    signal,
+  });
+  if (!response.ok) throw await errorOf(response);
+  if (!response.body) throw new ApiError(500, "réponse vide");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const parser = new SseParser();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    yield* parser.feed(value);
+  }
+  yield* parser.flush();
+}

@@ -4,6 +4,9 @@
 - Jetons aléatoires de 256 bits : seule leur empreinte SHA-256 est en base, un hachage lent
   serait inutile pour un secret aussi long.
 - Chaque requête envoie « Authorization: Bearer <jeton> » ; current_user() le vérifie.
+- Interface web (phase 8) : le jeton de session est dans un cookie HttpOnly (inaccessible au
+  JavaScript), SameSite=Strict ; une requête qui modifie quelque chose doit en plus porter
+  l'en-tête X-RAG-CSRF, qu'un autre site ne peut pas envoyer sans y être autorisé (CORS).
 """
 
 import hashlib
@@ -23,6 +26,9 @@ from psycopg.rows import class_row
 from psycopg_pool import AsyncConnectionPool
 
 SESSION_PREFIX = "rag_s_"
+SESSION_COOKIE = "rag_session"  # interface web : jeton de session en cookie HttpOnly
+CSRF_HEADER = "X-RAG-CSRF"  # exigé avec le cookie pour toute requête qui modifie
+_UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 API_KEY_PREFIX = "rag_k_"
 MIN_PASSWORD_LENGTH = 10
 
@@ -185,15 +191,22 @@ async def current_caller(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Caller:
-    """Exige un jeton valable dans l'en-tête Authorization, sinon 401."""
-    if credentials is None:
+    """Exige un jeton valable dans l'en-tête Authorization, ou à défaut dans le cookie de
+    session de l'interface web (avec l'en-tête X-RAG-CSRF si la requête modifie), sinon 401."""
+    if credentials is not None:
+        token = credentials.credentials
+    elif cookie := request.cookies.get(SESSION_COOKIE):
+        if request.method in _UNSAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
+            raise HTTPException(status_code=403, detail=f"en-tête {CSRF_HEADER} requis")
+        token = cookie
+    else:
         raise _unauthorized("authentification requise (Authorization: Bearer <jeton>)")
     async with request.app.state.pool.connection() as conn:
-        found = await user_for_token(conn, credentials.credentials)
+        found = await user_for_token(conn, token)
     if found is None:
         raise _unauthorized("jeton invalide, expiré ou révoqué")
     user, token_id = found
-    return Caller(user=user, token_id=token_id, token_hash=_token_hash(credentials.credentials))
+    return Caller(user=user, token_id=token_id, token_hash=_token_hash(token))
 
 
 async def current_user(caller: Annotated[Caller, Depends(current_caller)]) -> User:

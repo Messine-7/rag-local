@@ -2,9 +2,12 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import psycopg
 from fastapi import Depends, FastAPI
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from psycopg_pool import AsyncConnectionPool
 
 from app.auth import admin_user, current_user
@@ -65,6 +68,18 @@ app.include_router(documents_router, dependencies=[Depends(current_user)])
 app.include_router(collections_router, dependencies=[Depends(current_user)])
 app.include_router(ask_router, dependencies=[Depends(current_user)])
 app.include_router(admin_router, dependencies=[Depends(admin_user)])
+
+
+# Interface web (phase 8) : application React construite dans l'image (api/Dockerfile), servie
+# sur /ui/ à la même adresse que l'API — le cookie de session reste sur un seul site.
+WEB_DIR = Path(os.getenv("WEB_DIR", Path(__file__).resolve().parent.parent / "web"))
+if WEB_DIR.is_dir():
+    app.mount("/ui", StaticFiles(directory=WEB_DIR, html=True), name="ui")
+
+
+@app.get("/", include_in_schema=False)
+async def root() -> RedirectResponse:
+    return RedirectResponse("/ui/")
 
 
 @app.get("/health")

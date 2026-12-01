@@ -1,0 +1,939 @@
+/* Charte LinkedIn (https://claude.ai/artifact/UMr96Y5rPEdbZVEfDRNYHF), adaptée à une
+   interface : une seule matière blanche (scene), le volume vient des ombres (relief, creux)
+   avec une lumière en haut à gauche, texte encre, un seul accent acier en aplat, Geist.
+   La charte n'a qu'un thème, clair : pas de thème sombre. */
+:root {
+  --scene: #faf9f8;
+  --lumiere: #ffffff;
+  --creux: #efedec;
+  --ombre: #1c1c1e;
+  --texte-2: #5c5c5e;
+  --encre: #141414;
+  --acier: #4f6d8c;
+  --erreur: #9b2c22; /* hors charte : messages d'erreur seulement (7,6:1 sur scene) */
+  --ok: #2f6a3c; /* hors charte : « indexé » (6,4:1 sur scene) */
+
+  --relief-1: -3px -3px 5px rgba(255, 255, 255, 0.85), 5px 5px 8px rgba(28, 28, 30, 0.16);
+  --relief-2: -6px -6px 10px rgba(255, 255, 255, 0.85), 12px 12px 16px rgba(28, 28, 30, 0.18);
+  --relief-3: -10px -10px 16px rgba(255, 255, 255, 0.85), 22px 22px 28px rgba(28, 28, 30, 0.2);
+  --creux-1: inset 5px 5px 8px rgba(28, 28, 30, 0.16), inset -4px -4px 7px rgba(255, 255, 255, 0.85);
+  --creux-2: inset 12px 12px 16px rgba(28, 28, 30, 0.2), inset -9px -9px 14px rgba(255, 255, 255, 0.85);
+
+  --radius-s: 4px;
+  --radius-m: 10px;
+  --radius-l: 16px;
+  --radius-full: 9999px;
+
+  --space-12: 12px;
+  --space-24: 24px;
+  --space-48: 48px;
+
+  --duree-courte: 450ms;
+  --duree-base: 900ms;
+  --courbe-matiere: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --courbe-glisse: cubic-bezier(0.45, 0, 0.25, 1);
+
+  --font: "Geist Variable", "Geist", "Inter", system-ui, sans-serif;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--scene);
+  color: var(--encre);
+  font: 400 15px/1.55 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+/* Boutons : de la matière en léger relief ; enfoncés au clic */
+button {
+  cursor: pointer;
+  border: none;
+  background: var(--scene);
+  border-radius: var(--radius-m);
+  padding: 8px 14px;
+  box-shadow: var(--relief-1);
+  transition: box-shadow var(--duree-courte) var(--courbe-matiere),
+    transform var(--duree-courte) var(--courbe-matiere);
+}
+
+button:hover {
+  transform: translate(-1px, -1px);
+}
+
+button:active {
+  box-shadow: var(--creux-1);
+  transform: none;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+}
+
+/* L'accent unique de l'écran : l'action principale, en aplat */
+button.accent {
+  background: var(--acier);
+  color: var(--lumiere);
+  font-weight: 600;
+}
+
+button.icon,
+button.link {
+  box-shadow: none;
+  background: none;
+  transform: none;
+}
+
+button.icon {
+  padding: 4px 8px;
+  color: var(--texte-2);
+  font-size: 18px;
+  line-height: 1;
+  border-radius: var(--radius-s);
+}
+
+button.icon:hover {
+  color: var(--encre);
+}
+
+button.link {
+  padding: 0;
+  color: var(--texte-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Champs : creusés dans la matière */
+input,
+select,
+textarea {
+  border: none;
+  background: var(--creux);
+  border-radius: var(--radius-m);
+  padding: 10px 14px;
+  box-shadow: var(--creux-1);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--texte-2);
+}
+
+:focus-visible {
+  outline: 2px solid var(--acier);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.muted {
+  color: var(--texte-2);
+}
+
+.small {
+  font-size: 13px;
+}
+
+.error {
+  color: var(--erreur);
+}
+
+.splash {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--texte-2);
+}
+
+/* --- Connexion ------------------------------------------------------------------------ */
+.login {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: 16px;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 40px 36px;
+  border-radius: var(--radius-l);
+  box-shadow: var(--relief-3);
+}
+
+.login-card h1 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -1px;
+  text-transform: uppercase;
+}
+
+.login-card p {
+  margin: 0;
+}
+
+.login-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.login-card button {
+  margin-top: 6px;
+}
+
+/* --- Mise en page : volet masquable + conversation --------------------------------------- */
+.layout {
+  display: grid;
+  grid-template-columns: 0 1fr;
+  height: 100%;
+  transition: grid-template-columns var(--duree-base) var(--courbe-glisse);
+}
+
+.layout.panel-open {
+  grid-template-columns: 300px 1fr;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+  min-height: 0;
+  min-width: 300px;
+  padding: var(--space-24) 20px;
+  overflow: hidden;
+  visibility: hidden;
+  /* Le volet est une grande tuile posée sur la scène */
+  box-shadow: var(--relief-2);
+  border-radius: 0 var(--radius-l) var(--radius-l) 0;
+  position: relative;
+  z-index: 2;
+}
+
+.panel-open .sidebar {
+  visibility: visible;
+}
+
+.sidebar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.brand {
+  font-weight: 800;
+  font-size: 20px;
+  letter-spacing: -0.5px;
+  text-transform: uppercase;
+}
+
+.sidebar-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  font-weight: 600;
+  padding: 12px 14px;
+  box-shadow: var(--relief-2);
+}
+
+.tile-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-full);
+  box-shadow: var(--creux-1);
+  font-weight: 700;
+}
+
+.search input {
+  width: 100%;
+}
+
+.conversations {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  /* espace pour que les ombres des éléments actifs ne soient pas coupées */
+  margin: 0 -8px;
+  padding: 4px 8px;
+}
+
+.empty-list {
+  margin: 8px 4px;
+}
+
+.conversation {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-m);
+  transition: box-shadow var(--duree-courte) var(--courbe-matiere);
+}
+
+.conversation:hover {
+  box-shadow: var(--relief-1);
+}
+
+/* Conversation ouverte : creusée, avec un repère acier */
+.conversation.active {
+  box-shadow: var(--creux-1);
+  background: var(--creux);
+}
+
+.conversation-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  text-align: left;
+  padding: 9px 4px 9px 12px;
+  background: none;
+  box-shadow: none;
+  transform: none;
+}
+
+.conversation-open:hover,
+.conversation-open:active {
+  box-shadow: none;
+  transform: none;
+}
+
+.conversation.active .conversation-title {
+  font-weight: 600;
+}
+
+.conversation-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conversation-date {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--texte-2);
+}
+
+.conversation .delete {
+  opacity: 0;
+}
+
+.conversation:hover .delete,
+.conversation .delete:focus-visible {
+  opacity: 1;
+}
+
+.sidebar-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  padding-top: var(--space-12);
+  box-shadow: inset 0 1px 0 var(--creux);
+}
+
+.who {
+  font-weight: 600;
+}
+
+.badge {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  box-shadow: var(--creux-1);
+  color: var(--texte-2);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.scrim {
+  display: none;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: 16px max(16px, calc((100% - 820px) / 2));
+  min-height: 64px;
+}
+
+.panel-toggle {
+  font-size: 20px;
+}
+
+.topbar-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--texte-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* --- Conversation ------------------------------------------------------------------------ */
+.chat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px max(16px, calc((100% - 820px) / 2)) 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.empty {
+  margin: auto 0;
+  max-width: 560px;
+}
+
+.empty h2 {
+  margin: 0 0 14px;
+  font-size: 44px;
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -2px;
+  text-transform: uppercase;
+}
+
+.empty p {
+  margin: 0;
+  line-height: 1.6;
+}
+
+/* Question : une tuile en relief, calée à droite */
+.question {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: 12px 18px;
+  border-radius: var(--radius-l);
+  box-shadow: var(--relief-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  animation: extrusion var(--duree-base) var(--courbe-matiere);
+}
+
+@keyframes extrusion {
+  from {
+    box-shadow: none;
+    transform: translate(4px, 4px);
+  }
+}
+
+.answer {
+  overflow-wrap: anywhere;
+  animation: monte var(--duree-courte) var(--courbe-matiere);
+}
+
+@keyframes monte {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+.markdown {
+  line-height: 1.65;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown code {
+  background: var(--creux);
+  border-radius: var(--radius-s);
+  padding: 1px 5px;
+  font-size: 0.92em;
+}
+
+.markdown pre,
+.sql pre {
+  background: var(--creux);
+  box-shadow: var(--creux-1);
+  padding: 12px 14px;
+  border-radius: var(--radius-m);
+  overflow-x: auto;
+  white-space: pre;
+  font-size: 13px;
+}
+
+.markdown pre code {
+  background: none;
+  padding: 0;
+}
+
+.markdown table,
+.sql table {
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.markdown th,
+.markdown td,
+.sql th,
+.sql td {
+  padding: 6px 10px;
+  text-align: left;
+  box-shadow: inset 0 -1px 0 var(--creux);
+}
+
+.markdown th,
+.sql th {
+  font-weight: 600;
+  color: var(--texte-2);
+}
+
+.caret {
+  display: inline-block;
+  width: 8px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  border-radius: var(--radius-s);
+  background: var(--acier);
+  animation: blink 1s steps(2) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.queue,
+.thinking {
+  margin: 0;
+  color: var(--texte-2);
+}
+
+/* Renvoi [n] : une petite pastille en relief ; la source ouverte passe en acier */
+.cite {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  margin: 0 2px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: 2px;
+  box-shadow: var(--relief-1);
+}
+
+.cite.on {
+  background: var(--acier);
+  color: var(--lumiere);
+}
+
+span.cite {
+  vertical-align: middle;
+}
+
+.sources,
+.sql {
+  margin-top: 16px;
+  padding: 10px 16px;
+  border-radius: var(--radius-m);
+  box-shadow: var(--creux-1);
+  background: var(--creux);
+}
+
+.sources summary,
+.sql summary {
+  cursor: pointer;
+  color: var(--texte-2);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sources ol {
+  list-style: none;
+  margin: 10px 0 4px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.source {
+  cursor: pointer;
+  padding: 8px 10px;
+  border-radius: var(--radius-m);
+  background: var(--scene);
+  box-shadow: var(--relief-1);
+}
+
+.source-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.excerpt {
+  margin: 8px 0 2px;
+  font-size: 14px;
+  color: var(--texte-2);
+  white-space: pre-wrap;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  margin: 10px 0;
+}
+
+.sql td {
+  white-space: nowrap;
+}
+
+.meta {
+  margin: 12px 0 0;
+}
+
+/* Saisie : un logement creusé dans la matière */
+.composer {
+  padding: 12px max(16px, calc((100% - 820px) / 2)) 24px;
+}
+
+.composer-inner {
+  display: flex;
+  gap: var(--space-12);
+  align-items: flex-end;
+  padding: 10px;
+  border-radius: var(--radius-l);
+  box-shadow: var(--creux-2);
+  background: var(--creux);
+}
+
+.composer textarea {
+  flex: 1;
+  resize: none;
+  min-height: 48px;
+  max-height: 240px;
+  background: none;
+  box-shadow: none;
+  padding: 10px 8px;
+}
+
+.composer textarea:focus-visible {
+  outline: none;
+}
+
+.composer-inner:focus-within {
+  outline: 2px solid var(--acier);
+  outline-offset: 2px;
+}
+
+.composer-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.composer select {
+  background: var(--scene);
+  box-shadow: var(--relief-1);
+  padding: 8px 10px;
+}
+
+/* --- Fenêtre d'import ---------------------------------------------------------------------- */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(250, 249, 248, 0.72);
+  backdrop-filter: blur(2px);
+}
+
+.dialog {
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 28px;
+  background: var(--scene);
+  border-radius: var(--radius-l);
+  box-shadow: var(--relief-3);
+  animation: extrusion var(--duree-base) var(--courbe-matiere);
+}
+
+.dialog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.dialog-head h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  text-transform: uppercase;
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 16px;
+  border-radius: var(--radius-l);
+  background: var(--creux);
+  box-shadow: var(--creux-2);
+  color: var(--texte-2);
+  transition: box-shadow var(--duree-courte) var(--courbe-matiere);
+}
+
+.dropzone p {
+  margin: 0;
+}
+
+.dropzone.dragging {
+  outline: 2px dashed var(--acier);
+  outline-offset: -8px;
+}
+
+.file-list,
+.upload-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.file-list li,
+.upload-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-m);
+  box-shadow: var(--relief-1);
+  font-size: 14px;
+}
+
+.file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.status.muted {
+  color: var(--texte-2);
+}
+
+.status.ok {
+  color: var(--ok);
+}
+
+.status.error {
+  color: var(--erreur);
+}
+
+.status.accent {
+  color: var(--acier);
+}
+
+.field-row {
+  display: flex;
+  gap: var(--space-24);
+  flex-wrap: wrap;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: none;
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  flex: 1;
+  min-width: 180px;
+}
+
+.field legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+
+.segmented {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-m);
+  background: var(--creux);
+  box-shadow: var(--creux-1);
+}
+
+.segmented button {
+  flex: 1;
+  box-shadow: none;
+  background: none;
+  padding: 7px 10px;
+  font-weight: 500;
+  transform: none;
+}
+
+.segmented button.on {
+  background: var(--scene);
+  box-shadow: var(--relief-1);
+  font-weight: 600;
+}
+
+.hint {
+  margin: -8px 0 0;
+  font-size: 13px;
+  color: var(--texte-2);
+}
+
+.dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-12);
+}
+
+/* --- Téléphone : le volet passe par-dessus la conversation --------------------------------- */
+@media (max-width: 760px) {
+  .layout,
+  .layout.panel-open {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(86vw, 320px);
+    min-width: 0;
+    z-index: 10;
+    background: var(--scene);
+    transform: translateX(-105%);
+    transition: transform var(--duree-base) var(--courbe-glisse),
+      visibility var(--duree-base);
+  }
+
+  .panel-open .sidebar {
+    transform: none;
+  }
+
+  .panel-open .scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    background: rgba(250, 249, 248, 0.6);
+  }
+
+  .main {
+    grid-column: 1;
+  }
+
+  .question {
+    max-width: 100%;
+  }
+
+  .empty h2 {
+    font-size: 34px;
+  }
+
+  .composer-inner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .composer-actions {
+    justify-content: space-between;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

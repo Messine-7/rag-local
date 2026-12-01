@@ -1,6 +1,16 @@
 # Construite depuis la racine du repo (pyproject.toml et uv.lock y sont) :
 #   docker build -f api/Dockerfile .
 # Fichiers envoyés au build : voir api/Dockerfile.dockerignore.
+
+# Interface web (phase 8) : testée et construite ici, seuls les fichiers statiques produits
+# passent dans l'image finale (ni Node ni node_modules). Un test qui échoue arrête le build.
+FROM node:24-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY web ./
+RUN npm test && npm run build
+
 FROM python:3.12-slim
 
 # uv, à la version fixée dans pyproject.toml (tool.uv.required-version)
@@ -20,6 +30,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
 COPY api/app ./app
+# Servie par l'API sous /ui/ (app/main.py, WEB_DIR)
+COPY --from=web /web/dist ./web
 
 EXPOSE 8000
 

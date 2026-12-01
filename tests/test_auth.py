@@ -95,3 +95,59 @@ def test_cannot_revoke_someone_elses_key(client, anon_client, run_db):
 def test_user_without_password_cannot_log_in(anon_client, run_db):
     run_db(lambda conn: create_user(conn, "robot", None))
     assert login(anon_client, "robot", "nimporte-quoi").status_code == 401
+
+
+# --- Interface web : jeton de session en cookie (phase 8) -----------------------------------
+
+
+def cookie_login(c):
+    """Connexion de l'interface web ; renvoie la valeur du cookie posé et l'en-tête brut."""
+    response = c.post(
+        "/auth/login", json={"username": TEST_USER, "password": TEST_PASSWORD, "cookie": True}
+    )
+    assert response.status_code == 200
+    assert response.json()["token"] is None  # jamais lisible par le JavaScript de la page
+    header = response.headers["set-cookie"]
+    value = header.split(";")[0].removeprefix("rag_session=")
+    return value, header.lower()
+
+
+def with_cookie(value: str, **headers: str) -> dict[str, str]:
+    # Envoyé à la main : le cookie est « Secure », le client de test parle en HTTP
+    return {"Cookie": f"rag_session={value}", **headers}
+
+
+def test_cookie_login_is_httponly_and_strict(anon_client, run_db):
+    run_db(lambda conn: create_user(conn, TEST_USER, TEST_PASSWORD))
+    value, header = cookie_login(anon_client)
+    assert value.startswith("rag_s_")
+    for attribute in ("httponly", "secure", "samesite=strict", "path=/", "max-age=604800"):
+        assert attribute in header
+    me = anon_client.get("/auth/me", headers=with_cookie(value))
+    assert me.json()["username"] == "alice"
+
+
+def test_cookie_needs_csrf_header_to_change_anything(anon_client, run_db):
+    run_db(lambda conn: create_user(conn, TEST_USER, TEST_PASSWORD))
+    value, _ = cookie_login(anon_client)
+    refused = anon_client.post("/auth/api-keys", json={"name": "x"}, headers=with_cookie(value))
+    assert refused.status_code == 403
+    accepted = anon_client.post(
+        "/auth/api-keys", json={"name": "x"}, headers=with_cookie(value, **{"X-RAG-CSRF": "1"})
+    )
+    assert accepted.status_code == 201
+
+
+def test_cookie_logout_revokes_and_clears(anon_client, run_db):
+    run_db(lambda conn: create_user(conn, TEST_USER, TEST_PASSWORD))
+    value, _ = cookie_login(anon_client)
+    out = anon_client.post("/auth/logout", headers=with_cookie(value, **{"X-RAG-CSRF": "1"}))
+    assert out.status_code == 204
+    cleared = out.headers["set-cookie"]
+    assert 'rag_session=""' in cleared or "max-age=0" in cleared.lower()
+    assert anon_client.get("/auth/me", headers=with_cookie(value)).status_code == 401
+
+
+def test_root_redirects_to_the_web_interface(anon_client):
+    response = anon_client.get("/", follow_redirects=False)
+    assert (response.status_code, response.headers["location"]) == (307, "/ui/")

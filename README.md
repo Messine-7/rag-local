@@ -6,9 +6,9 @@ Assistant de questions-réponses sur des documents PDF et une base PostgreSQL, e
 auto-hébergé : modèles, base vectorielle et API tournent sur une machine personnelle,
 interrogée à distance via un réseau privé.
 
-> Projet en construction, phase par phase. Phase actuelle : questions, conversations, connexion
-> et gouvernance (phase 5). Phases précédentes : ingestion des PDF (Postgres + pgvector, worker),
-> serveurs de modèles (Ollama sur GPU) — voir [Mesurer](#mesurer).
+> Projet en construction, phase par phase. Phase actuelle : interface web (phase 8). Phases
+> précédentes : socle réseau et CI/CD, modèles sur GPU, ingestion des PDF, questions et
+> gouvernance, base métier (Text-to-SQL), montée en charge — voir [Mesurer](#mesurer).
 
 ## Architecture
 
@@ -101,6 +101,45 @@ bash deploy/compose.sh exec api python -m app.admin list-users   # aussi : set-p
 
 Changer un mot de passe ferme les sessions ouvertes ; désactiver un compte invalide tous ses
 jetons. Les documents gardent l'utilisateur qui les a envoyés (`uploaded_by`).
+
+**Interface web** (phase 8) : `POST /auth/login` avec `"cookie": true` pose le jeton de
+session dans un cookie `rag_session` `HttpOnly` (illisible par le JavaScript de la page),
+`Secure` et `SameSite=Strict`, au lieu de le renvoyer. Avec ce cookie, toute requête qui
+modifie (POST, PUT, PATCH, DELETE) doit porter l'en-tête `X-RAG-CSRF: 1`, sinon 403 : un
+autre site ne peut pas l'ajouter. `POST /auth/logout` révoque la session et efface le cookie.
+`COOKIE_SECURE=false` seulement pour un essai en HTTP ailleurs que sur `localhost`.
+
+## Interface web
+
+Application React (TypeScript, Vite) dans [web/](web/), servie par l'API sur
+`https://<machine-hôte>/ui/` (`/` y redirige) : même adresse que l'API, donc un seul cookie
+de session et aucun service de plus à déployer. L'image la teste (`npm test`) et la construit
+dans une étape Node de [api/Dockerfile](api/Dockerfile) ; seuls les fichiers produits passent
+dans l'image finale.
+
+- Connexion par identifiant et mot de passe (cookie de session).
+- Questions en streaming, source au choix : documents, base métier ou auto ; position dans la
+  file d'attente pendant l'attente ; bouton pour arrêter.
+- Réponses en Markdown, renvois `[n]` cliquables vers les sources (fichier, page, extrait) ;
+  en mode base métier, requête SQL et tableau du résultat.
+- Volet de gauche masquable : nouvelle conversation, recherche dans les titres des
+  conversations (sans tenir compte des accents), reprise et suppression ; import de PDF
+  (glisser-déposer, plusieurs à la fois, collection au choix, indexation « maintenant » ou
+  « cette nuit », suivi de chaque fichier). Sur téléphone, le volet passe par-dessus.
+- Charte graphique : [Charte LinkedIn](https://claude.ai/artifact/UMr96Y5rPEdbZVEfDRNYHF)
+  (matière blanche, reliefs et creux par les ombres, accent acier unique, police Geist
+  embarquée), thème clair seulement.
+
+Développement (Node 24) : `npm run dev` sert l'interface sur `http://localhost:5173/ui/` et
+relaie les appels vers l'API (`RAG_API`, `http://localhost:8000` par défaut) ; même origine
+pour le navigateur, donc le cookie fonctionne comme en production.
+
+```bash
+cd web
+npm install
+npm run dev               # RAG_API=https://<machine-hôte> npm run dev : l'API du PC fixe
+npm test && npm run build # tests (vitest) puis vérification des types et build
+```
 
 ## Questions
 
@@ -389,6 +428,7 @@ et y installe exactement les versions de `uv.lock` : dépendances de l'API, plus
 uv run ruff check .
 uv run ruff format --check .
 uv run pytest
+(cd web && npm test && npm run build)   # interface web
 ```
 
 Les tests de l'ingestion ont besoin de Postgres + pgvector ; sans `TEST_DATABASE_URL`, ils
@@ -619,7 +659,8 @@ exécutant `sql` sur Chinook v1.4.5, sans égalité au bord d'un « top N ». M�
 | Dossier | Rôle |
 |---|---|
 | `api/` | code Python de l'image : API FastAPI, worker d'ingestion (`app/worker.py`), migrations SQL |
-| `client/` | client en ligne de commande (à venir) |
+| `web/` | interface web (React, TypeScript, Vite), servie par l'API sur `/ui/` |
+| `client/` | notes pour le client et l'interface (à venir : partie admin) |
 | `tests/` | tests pytest |
 | `deploy/` | déploiement pull sur la machine hôte (`install-timer.sh` l'installe, `compose.sh` pour l'exploitation) |
 | `scripts/` | outils : benchmark du serveur de modèles, évaluation des réponses (`eval_ask.py`), du SQL généré (`eval_sql.py`) et de l'aiguillage (`eval_route.py`) |

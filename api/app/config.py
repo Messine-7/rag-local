@@ -38,6 +38,9 @@ class Settings:
     job_max_attempts: int = 3
     # Phase 5 : connexion
     session_ttl_hours: int = 168  # durée d'un jeton de session (7 jours)
+    # Phase 8 : cookie de session de l'interface web réservé à HTTPS. false seulement pour un
+    # essai en HTTP sur une autre adresse que localhost (les navigateurs l'acceptent là).
+    cookie_secure: bool = True
     # Phase 5.3 : questions (POST /ask)
     ask_top_k: int = 6  # passages envoyés au modèle
     ask_candidates: int = 30  # chunks retenus par chaque recherche (sens, mots) avant fusion
@@ -134,6 +137,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         job_timeout_s=int(env.get("JOB_TIMEOUT_S", "900")),
         job_max_attempts=int(env.get("JOB_MAX_ATTEMPTS", "3")),
         session_ttl_hours=int(env.get("SESSION_TTL_HOURS", "168")),
+        cookie_secure=env.get("COOKIE_SECURE", "true").strip().lower() not in ("0", "false", "no"),
         ask_top_k=int(env.get("ASK_TOP_K", "6")),
         ask_candidates=int(env.get("ASK_CANDIDATES", "30")),
         ask_history_messages=int(env.get("ASK_HISTORY_MESSAGES", "6")),

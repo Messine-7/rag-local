@@ -5,5 +5,8 @@
 !pyproject.toml
 !uv.lock
 !api/app
+!web
+web/node_modules
+web/dist
 **/__pycache__
 **/*.pyc

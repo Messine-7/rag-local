@@ -6,11 +6,12 @@ inscrite au journal d'accès (phase 5.5, app.audit)."""
 from datetime import datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.audit import Audit, client_address, record
 from app.auth import (
+    SESSION_COOKIE,
     CurrentCaller,
     CurrentUser,
     authenticate,
@@ -28,10 +29,16 @@ Config = Annotated[Settings, Depends(get_settings)]
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
+    cookie: bool = Field(
+        default=False,
+        description="Interface web : jeton posé dans un cookie HttpOnly, absent de la réponse",
+    )
 
 
 class TokenOut(BaseModel):
-    token: str  # à envoyer dans « Authorization: Bearer <token> » ; montré une seule fois
+    # à envoyer dans « Authorization: Bearer <token> » ; montré une seule fois. null si
+    # le jeton a été posé en cookie (cookie: true)
+    token: str | None
     expires_at: datetime | None
 
 
@@ -59,8 +66,11 @@ class ApiKeyOut(BaseModel):
 
 
 @router.post("/login")
-async def login(req: LoginRequest, request: Request, settings: Config) -> TokenOut:
-    """Échange nom d'utilisateur et mot de passe contre un jeton de session."""
+async def login(
+    req: LoginRequest, request: Request, response: Response, settings: Config
+) -> TokenOut:
+    """Échange nom d'utilisateur et mot de passe contre un jeton de session. Avec
+    cookie: true (interface web), le jeton est posé dans un cookie HttpOnly."""
     username = req.username.strip().lower()
     client = client_address(request)
     async with request.app.state.pool.connection() as conn:
@@ -77,14 +87,27 @@ async def login(req: LoginRequest, request: Request, settings: Config) -> TokenO
             await record(conn, "login", user_id=user.id, token_id=issued.id, client=client)
     if user is None:
         raise HTTPException(status_code=401, detail="identifiant ou mot de passe incorrect")
+    if req.cookie:
+        response.set_cookie(
+            SESSION_COOKIE,
+            issued.token,
+            max_age=settings.session_ttl_hours * 3600,
+            path="/",
+            httponly=True,  # illisible par le JavaScript de la page
+            secure=settings.cookie_secure,  # HTTPS seulement (tailscale serve)
+            samesite="strict",  # jamais envoyé depuis un autre site
+        )
+        return TokenOut(token=None, expires_at=issued.expires_at)
     return TokenOut(token=issued.token, expires_at=issued.expires_at)
 
 
 @router.post("/logout", status_code=204)
-async def logout(caller: CurrentCaller, audit: Audit) -> None:
-    """Révoque le jeton utilisé pour cette requête (session ou clé API)."""
+async def logout(caller: CurrentCaller, audit: Audit, response: Response) -> None:
+    """Révoque le jeton utilisé pour cette requête (session ou clé API), et efface le cookie
+    de session de l'interface web."""
     await audit("logout")  # avant la révocation : ensuite, Postgres ne reconnaît plus l'appelant
     await revoke_token(audit.conn, caller.user.id, caller.token_id)
+    response.delete_cookie(SESSION_COOKIE, path="/")
 
 
 @router.get("/me")
