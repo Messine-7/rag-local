@@ -1,6 +1,7 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { ApiError, askStream, getConversation } from "./api";
 import Answer from "./Answer";
+import Hologramme from "./Hologramme";
 import type { AskMode, ChatMessage, StoredMessage } from "./types";
 
 interface Props {
@@ -149,7 +150,8 @@ export default function Chat({
       <div className="messages">
         {messages.length === 0 && !loadError && (
           <div className="empty">
-            <h2>Posez une question</h2>
+            <h2 className="sr-only">Posez une question</h2>
+            <Hologramme carre fond={false} className="holo" style={{ width: "min(360px, 70vw, 48vh)" }} />
             <p className="muted">
               <strong>Documents</strong> : réponse tirée de vos PDF, avec les sources.{" "}
               <strong>Base métier</strong> : réponse calculée par une requête SQL.{" "}

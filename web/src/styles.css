@@ -215,6 +215,29 @@ textarea::placeholder {
   margin-top: 6px;
 }
 
+/* Mot de passe : bouton œil posé dans le champ, à droite */
+.password-field {
+  position: relative;
+  display: flex;
+}
+
+.password-field input {
+  flex: 1;
+  min-width: 0;
+  padding-right: 44px;
+}
+
+.login-card .password-field button.reveal {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  margin: 0;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  padding: 6px;
+}
+
 /* --- Mise en page : volet masquable + conversation --------------------------------------- */
 .layout {
   display: grid;
@@ -459,6 +482,16 @@ textarea::placeholder {
 .empty p {
   margin: 0;
   line-height: 1.6;
+}
+
+/* Écran d'accueil : l'hologramme centré au-dessus de l'explication */
+.empty {
+  align-self: center;
+  text-align: center;
+}
+
+.empty .holo {
+  margin: 0 auto 20px;
 }
 
 /* Question : une tuile en relief, calée à droite */
