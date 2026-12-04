@@ -90,6 +90,7 @@ export interface AskBody {
   question: string;
   conversation_id: number | null;
   mode: AskMode;
+  voice?: boolean; // mode vocal : réponse faite pour être lue à voix haute
 }
 
 /** POST /ask en streaming : évènements queued, meta, token, done ou error, au fil de l'eau. */
@@ -111,4 +112,28 @@ export async function* askStream(body: AskBody, signal: AbortSignal): AsyncGener
     yield* parser.feed(value);
   }
   yield* parser.flush();
+}
+
+// --- Mode vocal (phase 8.3) ---------------------------------------------------------------
+
+/** Question enregistrée au micro → texte (Whisper, sur le serveur). */
+export function transcribe(audio: Blob, signal?: AbortSignal) {
+  const extension = audio.type.includes("mp4") ? "mp4" : audio.type.includes("ogg") ? "ogg" : "webm";
+  const form = new FormData();
+  form.append("file", audio, `question.${extension}`);
+  return request<{ text: string }>("/voice/transcribe", { method: "POST", body: form, signal });
+}
+
+/** Texte → audio (mp3) ; null s'il n'y a rien à lire (renvois [n] seuls, par exemple). */
+export async function speak(text: string, signal?: AbortSignal): Promise<Blob | null> {
+  const init: RequestInit = { method: "POST", body: JSON.stringify({ text }) };
+  const response = await fetch("/voice/speak", {
+    ...init,
+    headers: headersFor(init),
+    credentials: "same-origin",
+    signal,
+  });
+  if (!response.ok) throw await errorOf(response);
+  if (response.status === 204) return null;
+  return response.blob();
 }

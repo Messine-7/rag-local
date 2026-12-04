@@ -97,6 +97,7 @@ from app.text_to_sql import (
     schema_text,
     validate,
 )
+from app.voice import oral
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["questions"])
@@ -122,6 +123,9 @@ class AskRequest(BaseModel):
         default=None, description="Limiter la recherche à ces collections (parmi les accessibles)"
     )
     stream: bool = Field(default=True, description="Réponse au fil de l'eau (SSE) ou en un bloc")
+    voice: bool = Field(
+        default=False, description="Mode vocal : réponse courte, faite pour être lue à voix haute"
+    )
 
 
 class Citation(BaseModel):
@@ -502,7 +506,7 @@ async def _answer(ctx: AskContext, plan: Plan) -> AsyncIterator[str | Usage]:
     begin = time.perf_counter()
     try:
         async for part in ctx.llm.stream_chat(
-            plan.messages,
+            oral(plan.messages) if ctx.req.voice else plan.messages,
             model=ctx.model,
             max_tokens=settings.ask_max_tokens,
             temperature=settings.ask_temperature,

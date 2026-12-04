@@ -6,7 +6,7 @@ import react from "@vitejs/plugin-react";
 // appels vers l'API (RAG_API, http://localhost:8000 par défaut ; ou l'API du PC fixe par
 // Tailscale). Même origine pour le navigateur : le cookie de session fonctionne comme en prod.
 const api = process.env.RAG_API ?? "http://localhost:8000";
-const proxied = ["/auth", "/ask", "/conversations", "/documents", "/collections", "/admin", "/health"];
+const proxied = ["/auth", "/ask", "/conversations", "/documents", "/collections", "/admin", "/health", "/voice"];
 
 export default defineConfig({
   base: "/ui/", // servie par FastAPI sous /ui/ (api/app/main.py)

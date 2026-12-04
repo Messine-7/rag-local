@@ -45,6 +45,11 @@ services:
       # fois qu'Ollama en traite (OLLAMA_NUM_PARALLEL), au-delà de LLM_MAX_QUEUE en attente : 503
       LLM_MAX_CONCURRENT: ${LLM_MAX_CONCURRENT:-${OLLAMA_NUM_PARALLEL:-4}}
       LLM_MAX_QUEUE: ${LLM_MAX_QUEUE:-30}
+      # Mode vocal (phase 8.3) : serveur de voix du projet ; vide = mode vocal indisponible
+      VOICE_BASE_URL: ${VOICE_BASE_URL-http://voice:8000/v1}
+      VOICE_STT_MODEL: ${VOICE_STT_MODEL:-Systran/faster-whisper-large-v3}
+      VOICE_TTS_MODEL: ${VOICE_TTS_MODEL:-speaches-ai/piper-fr_FR-siwis-medium}
+      VOICE_SPEED: ${VOICE_SPEED:-1.0}
     volumes:
       - uploads:/data/uploads # PDF reçus, lus ensuite par le worker
     depends_on:
@@ -117,7 +122,31 @@ services:
       retries: 6
       start_period: 10s
 
+  # Serveur de voix (phase 8.3, mode vocal) : speaches, compatible OpenAI —
+  # faster-whisper pour la transcription, Piper pour la voix. Joint par l'API seulement,
+  # aucun port publié. GPU ajouté sur le PC fixe par deploy/compose.prod.yml ; sur le laptop,
+  # compose.override.yml ne le démarre pas. Modèles à télécharger une fois (README, « Voix »).
+  voice:
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cuda-12.6.3
+    volumes:
+      - voice:/home/ubuntu/.cache/huggingface/hub # modèles, conservés d'un déploiement à l'autre
+    environment:
+      ENABLE_UI: "false" # pas d'interface Gradio : seulement l'API
+      LOG_LEVEL: info
+      # Whisper en int8 + float16 : environ 2 Go de VRAM pour large-v3 au lieu de 3,5 ;
+      # gardé chargé une heure après la dernière question (rechargement : quelques secondes)
+      WHISPER__COMPUTE_TYPE: ${VOICE_WHISPER_COMPUTE_TYPE:-int8_float16}
+      WHISPER__TTL: ${VOICE_WHISPER_TTL:-3600}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
 volumes:
   ollama:
   pgdata: # base : à sauvegarder (phase 8)
   uploads: # PDF d'origine : permettent de tout réindexer
+  voice: # modèles de voix (Whisper, Piper)

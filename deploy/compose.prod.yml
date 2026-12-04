@@ -30,6 +30,16 @@ services:
     ports:
       - "127.0.0.1:5433:5432"
 
+  voice:
+    # Mode vocal (phase 8.3) : Whisper sur le GPU ; aucun port publié, joint par l'API
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
   ollama:
     # Localhost seulement, relayé dans le tailnet par « tailscale serve » pour le laptop de dev
     # (README). Ollama n'a pas d'authentification : ne jamais publier sur 0.0.0.0.

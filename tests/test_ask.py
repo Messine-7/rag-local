@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.conversations import NO_PASSAGE_ANSWER
 from app.llm import Generation, LLMError, Usage, get_llm
 from app.main import app
+from app.voice import ORAL_INSTRUCTION
 from conftest import login_headers
 
 VECTOR = [0.0] * 1023 + [1.0]
@@ -125,6 +126,15 @@ def test_reader_gets_only_passages_he_can_read(anon_client, world, fake_llm):
     system = fake_llm.calls[0]["messages"][0]["content"]
     assert "serveur GPU" in system
     assert "salaires" not in system
+
+
+def test_voice_question_asks_for_a_spoken_answer(anon_client, world, fake_llm):
+    # Mode vocal (phase 8.3) : même recherche, consigne de réponse orale en plus
+    assert ask(anon_client, world["bob"], "Où tourne Ollama ?").status_code == 200
+    assert ask(anon_client, world["bob"], "Où tourne Ollama ?", voice=True).status_code == 200
+    written, spoken = (call["messages"][0]["content"] for call in fake_llm.calls)
+    assert ORAL_INSTRUCTION not in written
+    assert spoken == f"{written}\n\n{ORAL_INSTRUCTION}"
 
 
 def test_admin_gets_all_and_full_text_ranks_exact_words_first(anon_client, world, fake_llm):

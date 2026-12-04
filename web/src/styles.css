@@ -484,16 +484,6 @@ textarea::placeholder {
   line-height: 1.6;
 }
 
-/* Écran d'accueil : l'hologramme centré au-dessus de l'explication */
-.empty {
-  align-self: center;
-  text-align: center;
-}
-
-.empty .holo {
-  margin: 0 auto 20px;
-}
-
 /* Question : une tuile en relief, calée à droite */
 .question {
   align-self: flex-end;
@@ -602,6 +592,18 @@ textarea::placeholder {
 .thinking {
   margin: 0;
   color: var(--texte-2);
+}
+
+/* Réflexion (file, aiguillage, recherche, SQL) : l'hologramme tourne jusqu'au premier mot */
+.reflexion {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.reflexion .holo {
+  flex: none;
+  width: 96px;
 }
 
 /* Renvoi [n] : une petite pastille en relief ; la source ouverte passe en acier */
@@ -909,6 +911,172 @@ span.cite {
   gap: var(--space-12);
 }
 
+/* --- Chat ou mode vocal : sélecteur en haut à droite -------------------------------------- */
+.view-switch {
+  flex: none;
+  margin-left: auto;
+}
+
+.view-switch button {
+  padding: 5px 14px;
+}
+
+/* --- Mode vocal : hologramme central, échanges en cadres en haut à droite ------------------ */
+.voice {
+  --niveau: 0;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.voice-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 16px;
+}
+
+/* Taille suivie du niveau sonore : la voix (micro ou réponse) fait respirer l'hologramme */
+.voice-holo {
+  width: min(58vh, 52vw, 560px);
+  aspect-ratio: 1;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transform: scale(calc(0.92 + var(--niveau) * 0.14));
+  transition: transform 90ms linear, opacity var(--duree-base) var(--courbe-matiere);
+  outline-offset: 8px;
+}
+
+.voice[data-phase="idle"] .voice-holo {
+  opacity: 0.8;
+}
+
+.voice[data-phase="transcribing"] .voice-holo,
+.voice[data-phase="thinking"] .voice-holo {
+  animation: respiration 1.8s var(--courbe-glisse) infinite;
+}
+
+@keyframes respiration {
+  0%,
+  100% {
+    transform: scale(0.93);
+  }
+  50% {
+    transform: scale(0.99);
+  }
+}
+
+.voice-status {
+  margin: 0;
+  min-height: 1.6em;
+  color: var(--texte-2);
+  text-align: center;
+}
+
+.voice-mic {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 22px;
+  border-radius: var(--radius-full);
+}
+
+/* Pile de cadres, en partant du haut à droite */
+.voice-cards {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  width: min(320px, 38vw);
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 12px 20px 8px;
+}
+
+.voice-open-all {
+  align-self: flex-end;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+}
+
+.voice-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--radius-l);
+  box-shadow: var(--relief-2);
+  animation: extrusion var(--duree-base) var(--courbe-matiere);
+}
+
+.voice-card-q {
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.voice-card-a {
+  font-size: 13px;
+  color: var(--texte-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Tous les échanges (ou un seul) dans un cadre qui flotte devant l'hologramme */
+.voice-panel {
+  position: absolute;
+  inset: 16px max(16px, calc((100% - 820px) / 2)) 96px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-l);
+  background: rgba(250, 249, 248, 0.94);
+  box-shadow: var(--relief-3);
+  backdrop-filter: blur(6px);
+  animation: monte var(--duree-courte) var(--courbe-matiere);
+}
+
+.voice-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: 14px 20px;
+}
+
+.voice-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.voice-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.voice-exchange {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
 /* --- Téléphone : le volet passe par-dessus la conversation --------------------------------- */
 @media (max-width: 760px) {
   .layout,
@@ -959,6 +1127,31 @@ span.cite {
 
   .composer-actions {
     justify-content: space-between;
+  }
+
+  .voice-cards {
+    top: auto;
+    bottom: 0;
+    right: 0;
+    left: 0;
+    width: auto;
+    max-height: 34%;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    align-items: flex-start;
+  }
+
+  .voice-card {
+    flex: 0 0 72%;
+  }
+
+  .voice-holo {
+    width: min(48vh, 78vw);
+  }
+
+  .voice-panel {
+    inset: 8px 8px 88px;
   }
 }
 

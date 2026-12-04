@@ -1,6 +1,7 @@
 import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import Hologramme from "./Hologramme";
 import type { ChatMessage, Citation, SqlResult } from "./types";
 
 /** « [2] » ou « [1, 3] » dans la réponse → liens vers les sources, rendus en pastilles. */
@@ -21,12 +22,18 @@ export default function Answer({ message }: { message: ChatMessage }) {
 
   return (
     <article className="answer" aria-busy={pending}>
-      {queue && (
-        <p className="queue">
-          En file d'attente : position {queue.position}, environ {Math.ceil(queue.wait_s)} s
-        </p>
+      {pending && !content && (
+        <div className="reflexion">
+          <Hologramme carre fond={false} className="holo" />
+          {queue ? (
+            <p className="queue">
+              En file d'attente : position {queue.position}, environ {Math.ceil(queue.wait_s)} s
+            </p>
+          ) : (
+            <p className="muted thinking">Recherche en cours…</p>
+          )}
+        </div>
       )}
-      {pending && !content && !queue && <p className="muted thinking">Recherche en cours…</p>}
       {content && (
         <div className="markdown">
           <Markdown

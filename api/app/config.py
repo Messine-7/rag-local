@@ -76,6 +76,16 @@ class Settings:
     ingest_window_start: time = time(1, 0)
     ingest_window_stop: time = time(6, 0)
     ingest_timezone: str = "Europe/Paris"
+    # Phase 8.3 : mode vocal. Serveur de voix compatible OpenAI (speaches : faster-whisper pour
+    # la transcription, Piper pour la voix). Vide : mode vocal indisponible (503).
+    voice_base_url: str = ""
+    voice_stt_model: str = "Systran/faster-whisper-large-v3"
+    voice_tts_model: str = "speaches-ai/piper-fr_FR-siwis-medium"
+    voice_tts_voice: str = "siwis"  # exigé par l'API ; une voix Piper n'en a qu'une
+    voice_language: str = "fr"
+    voice_speed: float = 1.0
+    voice_timeout_s: float = 60.0
+    voice_max_audio_mb: int = 10  # une question parlée de 30 s en webm/opus : environ 0,5 Mo
 
 
 INGEST_CHOICES = ("now", "night")
@@ -161,6 +171,14 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         ingest_window_start=window_start,
         ingest_window_stop=window_stop,
         ingest_timezone=env.get("INGEST_TIMEZONE", "Europe/Paris"),
+        voice_base_url=env.get("VOICE_BASE_URL", ""),
+        voice_stt_model=env.get("VOICE_STT_MODEL", "Systran/faster-whisper-large-v3"),
+        voice_tts_model=env.get("VOICE_TTS_MODEL", "speaches-ai/piper-fr_FR-siwis-medium"),
+        voice_tts_voice=env.get("VOICE_TTS_VOICE", "siwis"),
+        voice_language=env.get("VOICE_LANGUAGE", "fr"),
+        voice_speed=float(env.get("VOICE_SPEED", "1.0")),
+        voice_timeout_s=float(env.get("VOICE_TIMEOUT_S", "60")),
+        voice_max_audio_mb=int(env.get("VOICE_MAX_AUDIO_MB", "10")),
     )
 
 

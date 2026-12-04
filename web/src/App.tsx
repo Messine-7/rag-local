@@ -4,9 +4,20 @@ import Chat from "./Chat";
 import ImportPanel from "./ImportPanel";
 import Login from "./Login";
 import Sidebar from "./Sidebar";
+import Voice from "./Voice";
 import type { Collection, ConversationSummary, User } from "./types";
 
 const PANEL_KEY = "rag.panel"; // volet ouvert ou masqué, retenu par navigateur
+const MODE_KEY = "rag.mode"; // chat écrit ou mode vocal, retenu par navigateur
+type ViewMode = "chat" | "voice";
+
+function initialMode(): ViewMode {
+  try {
+    return localStorage.getItem(MODE_KEY) === "voice" ? "voice" : "chat";
+  } catch {
+    return "chat";
+  }
+}
 const narrow = () => window.matchMedia("(max-width: 760px)").matches;
 
 function initialPanel(): boolean {
@@ -26,6 +37,16 @@ export default function App() {
   const [current, setCurrent] = useState<number | null>(null);
   const [panelOpen, setPanelOpen] = useState(initialPanel);
   const [importing, setImporting] = useState(false);
+  const [view, setView] = useState<ViewMode>(initialMode);
+
+  const changeView = (next: ViewMode) => {
+    setView(next);
+    try {
+      localStorage.setItem(MODE_KEY, next);
+    } catch {
+      // stockage indisponible : le choix vaut pour la session
+    }
+  };
 
   useEffect(() => {
     me()
@@ -109,13 +130,40 @@ export default function App() {
             </button>
           )}
           <h1 className="topbar-title">{title}</h1>
+          <div className="segmented view-switch" role="radiogroup" aria-label="Mode">
+            {(
+              [
+                ["chat", "Chat"],
+                ["voice", "Vocal"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                role="radio"
+                aria-checked={view === value}
+                className={view === value ? "on" : ""}
+                onClick={() => changeView(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </header>
-        <Chat
-          conversationId={current}
-          onConversationStarted={(id) => setCurrent(id)}
-          onAnswered={refresh}
-          onUnauthorized={signedOut}
-        />
+        {view === "chat" ? (
+          <Chat
+            conversationId={current}
+            onConversationStarted={(id) => setCurrent(id)}
+            onAnswered={refresh}
+            onUnauthorized={signedOut}
+          />
+        ) : (
+          <Voice
+            conversationId={current}
+            onConversationStarted={(id) => setCurrent(id)}
+            onAnswered={refresh}
+            onUnauthorized={signedOut}
+          />
+        )}
       </main>
       {importing && <ImportPanel collections={writable} onClose={() => setImporting(false)} />}
     </div>

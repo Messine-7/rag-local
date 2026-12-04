@@ -65,7 +65,9 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `POST /documents` | envoie un PDF à indexer (multipart, champs `file` et `collection`, `défaut` sinon, et `ingest` : `now` par défaut, ou `night` pour attendre la fenêtre de nuit) ; 202 : mis dans la file, 200 : déjà indexé ; droit d'écriture requis (voir « Ingestion des PDF ») |
 | `GET /documents` | documents des collections accessibles, et état de leur ingestion |
 | `GET /collections` | collections accessibles, avec son droit (`read` ou `write`) |
-| `POST /ask` | question sur les documents accessibles (`question`, `conversation_id`, `model`, `collections`, `stream`) ; réponse en SSE avec citations `[n]`. `mode: "sql"` : question sur la base métier, `"auto"` : le modèle choisit (voir « Base métier ») |
+| `POST /ask` | question sur les documents accessibles (`question`, `conversation_id`, `model`, `collections`, `stream`) ; réponse en SSE avec citations `[n]`. `mode: "sql"` : question sur la base métier, `"auto"` : le modèle choisit (voir « Base métier ») ; `voice: true` : réponse faite pour être lue à voix haute (voir « Mode vocal ») |
+| `POST /voice/transcribe` | mode vocal : question enregistrée (multipart, champ `file` : webm, ogg, mp4, wav) → `{"text"}` |
+| `POST /voice/speak` | mode vocal : texte (`text`, une ou quelques phrases) → audio mp3 ; renvois `[n]` et Markdown retirés avant ; 204 s'il ne reste rien à lire |
 | `POST /ask/route` | source que le mode auto choisirait (`documents` ou `base`), sans répondre |
 | `GET /conversations` / `GET /conversations/{id}` / `DELETE …` | ses conversations, une conversation avec ses messages, suppression |
 | `/admin/users`, `/admin/collections`, `/admin/groups…`, `/admin/sql/tables` | administration, réservée aux admins (voir « Gouvernance » et « Base métier ») |
@@ -141,6 +143,43 @@ cd web
 npm install
 npm run dev               # RAG_API=https://<machine-hôte> npm run dev : l'API du PC fixe
 npm test && npm run build # tests (vitest) puis vérification des types et build
+```
+
+## Mode vocal
+
+Sélecteur **Chat / Vocal** en haut à droite de l'interface (retenu par navigateur). En mode
+vocal, la question se pose à l'oral et la réponse est lue à voix haute :
+
+- un clic sur l'hologramme (ou sur « Parler », ou la barre Espace) lance l'écoute ; elle
+  s'arrête seule après un silence d'environ 1,3 s ; un second clic, ou Échap, arrête tout ;
+- la question est transcrite (`POST /voice/transcribe`), puis posée à `POST /ask` en mode
+  auto, avec `voice: true` : la consigne demande quelques phrases courtes, sans tableau ni
+  Markdown ([app/voice.py](api/app/voice.py)) ;
+- la réponse est lue phrase par phrase pendant que le modèle écrit la suite
+  (`POST /voice/speak` pour chaque phrase) ;
+- l'hologramme, grand et central, suit l'état : au repos, il réagit à la voix pendant
+  l'écoute et la lecture, il respire pendant la transcription et la réflexion ;
+- les échanges s'empilent en cadres en haut à droite ; « Tout ouvrir » les réunit dans un
+  cadre qui flotte devant l'hologramme, un clic sur un cadre n'ouvre que celui-là,
+  « Replier » (ou Échap) revient aux cadres. Même conversation qu'en mode chat.
+
+Le micro exige HTTPS (ou `localhost`) : c'est le cas avec `tailscale serve`.
+
+Serveur de voix : [speaches](https://github.com/speaches-ai/speaches) (service `voice`,
+compatible OpenAI) sur le GPU du PC fixe, sans port publié, joint par l'API seulement :
+faster-whisper (`Systran/faster-whisper-large-v3`, en int8 + float16) pour la
+transcription, Piper (`speaches-ai/piper-fr_FR-siwis-medium`) pour la voix. Rien ne sort de
+la machine. Autre serveur compatible : `VOICE_BASE_URL` ; autres modèles : `VOICE_STT_MODEL`,
+`VOICE_TTS_MODEL` (voix françaises : `speaches-ai/piper-fr_FR-*`, dont `tom-medium`,
+`upmc-medium`) ; débit de la voix : `VOICE_SPEED`. `VOICE_BASE_URL=` (vide) désactive le
+mode vocal (503). Sur le laptop, `compose.override.yml` ne démarre pas le service `voice`.
+
+Modèles à télécharger une fois sur le PC fixe (volume `voice`) :
+
+```bash
+bash deploy/compose.sh exec voice curl -fsS -X POST http://localhost:8000/v1/models/Systran/faster-whisper-large-v3
+bash deploy/compose.sh exec voice curl -fsS -X POST http://localhost:8000/v1/models/speaches-ai/piper-fr_FR-siwis-medium
+bash deploy/compose.sh exec voice curl -fsS http://localhost:8000/v1/models   # modèles installés
 ```
 
 ## Questions
@@ -662,7 +701,7 @@ exécutant `sql` sur Chinook v1.4.5, sans égalité au bord d'un « top N ». M�
 | Dossier | Rôle |
 |---|---|
 | `api/` | code Python de l'image : API FastAPI, worker d'ingestion (`app/worker.py`), migrations SQL |
-| `web/` | interface web (React, TypeScript, Vite), servie par l'API sur `/ui/` |
+| `web/` | interface web (React, TypeScript, Vite), servie par l'API sur `/ui/` ; mode vocal dans `web/src/voice/` et `Voice.tsx` |
 | `client/` | notes pour le client et l'interface (à venir : partie admin) |
 | `tests/` | tests pytest |
 | `deploy/` | déploiement pull sur la machine hôte (`install-timer.sh` l'installe, `compose.sh` pour l'exploitation) |

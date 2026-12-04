@@ -15,3 +15,8 @@ services:
   # .env). Pour le démarrer quand même : docker compose --profile ollama-local up -d
   ollama:
     profiles: ["ollama-local"]
+
+  # Pas de serveur de voix local non plus (image CUDA de plusieurs Go) : mode vocal
+  # indisponible sur le laptop, sauf avec docker compose --profile voice-local up -d voice
+  voice:
+    profiles: ["voice-local"]
