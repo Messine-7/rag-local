@@ -36,8 +36,8 @@ services:
       # Lettres et chiffres seulement : repris tel quel dans l'URL.
       API_DB_PASSWORD: ${API_DB_PASSWORD:-ragapidev}
       API_DATABASE_URL: postgresql://rag_api:${API_DB_PASSWORD:-ragapidev}@db:5432/rag
-      # Mode de POST /ask sans mode précisé : rag, sql ou auto (phase 6.5)
-      ASK_DEFAULT_MODE: ${ASK_DEFAULT_MODE:-rag}
+      # Mode de POST /ask sans mode précisé : rag, sql ou auto (phase 6.5 ; auto depuis la 8.2)
+      ASK_DEFAULT_MODE: ${ASK_DEFAULT_MODE:-auto}
       # Base métier : lignes gardées et durée maximale d'une requête (phase 6)
       SQL_MAX_ROWS: ${SQL_MAX_ROWS:-200}
       SQL_TIMEOUT_MS: ${SQL_TIMEOUT_MS:-5000}

@@ -65,7 +65,7 @@ class Settings:
     sql_max_tokens: int = 800  # longueur maximale d'une requête générée
     sql_prompt_rows: int = 50  # lignes du résultat montrées au LLM pour la réponse
     # Phase 6.5 : mode de POST /ask quand la requête n'en donne pas (rag, sql ou auto).
-    # rag tant que l'aiguillage automatique n'est pas jugé assez fiable.
+    # rag hors docker compose ; docker-compose.yml passe auto (phase 8.2).
     ask_default_mode: str = "rag"
     # Phase 7.2 : file d'attente devant le serveur de modèles (app.llm_queue)
     llm_max_concurrent: int = 4  # questions traitées à la fois : comme OLLAMA_NUM_PARALLEL

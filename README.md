@@ -118,8 +118,10 @@ dans une étape Node de [api/Dockerfile](api/Dockerfile) ; seuls les fichiers pr
 dans l'image finale.
 
 - Connexion par identifiant et mot de passe (cookie de session).
-- Questions en streaming, source au choix : documents, base métier ou auto ; position dans la
-  file d'attente pendant l'attente ; bouton pour arrêter.
+- Questions en streaming, source au choix : auto (par défaut, le modèle choisit entre PDF et
+  base métier), documents ou base métier ; source retenue indiquée sous chaque réponse
+  (« choix auto », ou « repli vers les documents ») ; position dans la file d'attente pendant
+  l'attente ; bouton pour arrêter.
 - Réponses en Markdown, renvois `[n]` cliquables vers les sources (fichier, page, extrait) ;
   en mode base métier, requête SQL et tableau du résultat.
 - Volet de gauche masquable : nouvelle conversation, recherche dans les titres des
@@ -321,8 +323,9 @@ conversation (une question de suivi garde la source de la précédente).
 - La réponse et l'évènement `meta` contiennent `route` (`chosen`, `reason`, `fallback`),
   aussi inscrit au journal d'accès (actions `ask` et `sql`) ; `mode` y est le mode effectif.
 
-Sans `mode` dans la requête : `ASK_DEFAULT_MODE` (`rag` par défaut ; `sql` ou `auto`),
-dans `.env`, puis redémarrer l'API.
+Sans `mode` dans la requête : `ASK_DEFAULT_MODE`, `auto` avec docker compose (`rag` hors
+compose) ; `rag` ou `sql` dans `.env` pour revenir à une source fixe, puis redémarrer l'API.
+L'interface web part elle aussi sur « Auto ».
 Les deux sources dans une même réponse ne sont pas prévues : l'une ou l'autre.
 
 [scripts/eval_route.py](scripts/eval_route.py) mesure l'aiguillage par `POST /ask/route`

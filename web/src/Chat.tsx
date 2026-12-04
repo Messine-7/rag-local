@@ -11,10 +11,11 @@ interface Props {
   onUnauthorized: () => void;
 }
 
+// Auto d'abord : le modèle choisit entre documents et base ; les deux autres forcent la source
 const MODES: { value: AskMode; label: string }[] = [
+  { value: "auto", label: "Auto" },
   { value: "rag", label: "Documents" },
   { value: "sql", label: "Base métier" },
-  { value: "auto", label: "Auto" },
 ];
 
 function fromStored(m: StoredMessage): ChatMessage {
@@ -42,7 +43,7 @@ export default function Chat({
 }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
-  const [mode, setMode] = useState<AskMode>("rag");
+  const [mode, setMode] = useState<AskMode>("auto");
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -153,9 +154,9 @@ export default function Chat({
             <h2 className="sr-only">Posez une question</h2>
             <Hologramme carre fond={false} className="holo" style={{ width: "min(360px, 70vw, 48vh)" }} />
             <p className="muted">
+              <strong>Auto</strong> : le modèle choisit entre vos PDF et la base métier.{" "}
               <strong>Documents</strong> : réponse tirée de vos PDF, avec les sources.{" "}
-              <strong>Base métier</strong> : réponse calculée par une requête SQL.{" "}
-              <strong>Auto</strong> : le modèle choisit.
+              <strong>Base métier</strong> : réponse calculée par une requête SQL.
             </p>
           </div>
         )}

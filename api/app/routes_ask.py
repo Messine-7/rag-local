@@ -18,7 +18,7 @@ SQL. La requête, ses colonnes et ses lignes sont renvoyées et gardées avec la
 Mode "auto" (phase 6.5, app.routing) : le modèle choisit d'abord entre documents et base
 métier ; une question aiguillée vers la base à laquelle il répond IMPOSSIBLE repart vers
 les documents. Le choix est renvoyé (route) et inscrit au journal d'accès. Sans mode dans
-la requête : ASK_DEFAULT_MODE (rag par défaut).
+la requête : ASK_DEFAULT_MODE (auto avec docker compose).
 
 Évènements SSE (stream=true, par défaut) :
   meta  {"conversation_id", "model", "mode", "route", "search_query", "citations": [...],
