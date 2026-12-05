@@ -129,7 +129,7 @@ export default function Sidebar(props: Props) {
             title="Administration"
             onClick={() => setMenu(!menu)}
           >
-            {user.username}
+            <span className="who-name">{user.username}</span>
             <span className="badge">admin</span>
             <svg aria-hidden className="who-caret" viewBox="0 0 10 6" width="10" height="6">
               <path d="M1 5l4-4 4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />

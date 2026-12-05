@@ -792,75 +792,81 @@ export default function Dashboard({ onUnauthorized }: { onUnauthorized: () => vo
         <div className="dash-grid-cards two">
           <Card title="Temps d'inférence par étape (questions réussies)">
             {steps.length === 0 && <p className="muted">Aucune question réussie sur la période.</p>}
-            <table className="dash-table dash-steps">
-              <thead>
-                <tr>
-                  <th>Étape</th>
-                  <th className="num">Médiane</th>
-                  <th className="num">95 %</th>
-                  <th aria-hidden />
-                </tr>
-              </thead>
-              <tbody>
-                {steps.map((s) => (
-                  <tr key={s.step} className={s.step === "total" ? "total" : undefined}>
-                    <td>{STEP_LABEL[s.step]}</td>
-                    <td className="num">{duration(s.p50_ms)}</td>
-                    <td className="num">{duration(s.p95_ms)}</td>
-                    <td className="bar">
-                      <div>
-                        <span className="p95" style={{ width: `${(100 * s.p95_ms) / maxStep}%` }} />
-                        <span className="p50" style={{ width: `${(100 * s.p50_ms) / maxStep}%` }} />
-                      </div>
-                    </td>
+            <div className="dash-table-wrap">
+              <table className="dash-table dash-steps">
+                <thead>
+                  <tr>
+                    <th>Étape</th>
+                    <th className="num">Médiane</th>
+                    <th className="num">95 %</th>
+                    <th aria-hidden />
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {steps.map((s) => (
+                    <tr key={s.step} className={s.step === "total" ? "total" : undefined}>
+                      <td>{STEP_LABEL[s.step]}</td>
+                      <td className="num">{duration(s.p50_ms)}</td>
+                      <td className="num">{duration(s.p95_ms)}</td>
+                      <td className="bar">
+                        <div>
+                          <span className="p95" style={{ width: `${(100 * s.p95_ms) / maxStep}%` }} />
+                          <span className="p50" style={{ width: `${(100 * s.p50_ms) / maxStep}%` }} />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </Card>
           <Card title="Par mode et par utilisateur">
-            <table className="dash-table">
-              <thead>
-                <tr>
-                  <th>Mode</th>
-                  <th className="num">Questions</th>
-                  <th className="num">Échecs</th>
-                  <th className="num">Médiane</th>
-                </tr>
-              </thead>
-              <tbody>
-                {report.modes.map((m) => (
-                  <tr key={m.mode}>
-                    <td>{MODE_LABEL[m.mode] ?? m.mode}</td>
-                    <td className="num">{m.questions}</td>
-                    <td className="num">{m.failed}</td>
-                    <td className="num">{duration(m.p50_ms)}</td>
+            <div className="dash-table-wrap">
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>Mode</th>
+                    <th className="num">Questions</th>
+                    <th className="num">Échecs</th>
+                    <th className="num">Médiane</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <table className="dash-table">
-              <thead>
-                <tr>
-                  <th>Identifiant</th>
-                  <th className="num">Questions</th>
-                  <th className="num">Échecs</th>
-                  <th className="num">Signalées</th>
-                  <th>Dernière</th>
-                </tr>
-              </thead>
-              <tbody>
-                {report.users.map((u) => (
-                  <tr key={u.user_id ?? "?"} className={u.flagged ? "flagged" : undefined}>
-                    <td>{u.username ?? "—"}</td>
-                    <td className="num">{u.questions}</td>
-                    <td className="num">{u.failed}</td>
-                    <td className="num">{u.flagged}</td>
-                    <td>{dateTime(u.last_at)}</td>
+                </thead>
+                <tbody>
+                  {report.modes.map((m) => (
+                    <tr key={m.mode}>
+                      <td>{MODE_LABEL[m.mode] ?? m.mode}</td>
+                      <td className="num">{m.questions}</td>
+                      <td className="num">{m.failed}</td>
+                      <td className="num">{duration(m.p50_ms)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="dash-table-wrap">
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>Identifiant</th>
+                    <th className="num">Questions</th>
+                    <th className="num">Échecs</th>
+                    <th className="num">Signalées</th>
+                    <th>Dernière</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {report.users.map((u) => (
+                    <tr key={u.user_id ?? "?"} className={u.flagged ? "flagged" : undefined}>
+                      <td>{u.username ?? "—"}</td>
+                      <td className="num">{u.questions}</td>
+                      <td className="num">{u.failed}</td>
+                      <td className="num">{u.flagged}</td>
+                      <td>{dateTime(u.last_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </Card>
         </div>
       )}

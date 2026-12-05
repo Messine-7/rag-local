@@ -392,6 +392,7 @@ textarea::placeholder {
 
 .sidebar-footer {
   position: relative;
+  gap: var(--space-12);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -402,6 +403,26 @@ textarea::placeholder {
 
 .who {
   font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.who-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.who-button .badge,
+.who-caret {
+  flex: none;
+}
+
+.sidebar-footer .link {
+  flex: none;
+  white-space: nowrap;
 }
 
 .badge {
@@ -455,6 +476,7 @@ textarea::placeholder {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  container-type: inline-size; /* la saisie s'adapte à la place laissée par le volet */
 }
 
 .messages {
@@ -737,6 +759,18 @@ span.cite {
   background: var(--scene);
   box-shadow: var(--relief-1);
   padding: 8px 10px;
+}
+
+/* Peu de place (téléphone, ou tablette volet ouvert) : saisie en colonne */
+@container (max-width: 600px) {
+  .composer-inner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .composer-actions {
+    justify-content: space-between;
+  }
 }
 
 /* --- Fenêtre d'import ---------------------------------------------------------------------- */
@@ -1126,15 +1160,6 @@ span.cite {
     font-size: 34px;
   }
 
-  .composer-inner {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .composer-actions {
-    justify-content: space-between;
-  }
-
   .voice-cards {
     top: auto;
     bottom: 0;
@@ -1251,12 +1276,12 @@ span.cite {
 
 .dash-grid-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 16px;
 }
 
 .dash-grid-cards.two {
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
 }
 
 .dash-card {
@@ -1526,6 +1551,11 @@ span.cite {
 
 .dash-table .num {
   text-align: right;
+  white-space: nowrap;
+}
+
+.dash-security .dash-table {
+  min-width: 640px; /* défile plutôt que d'écraser le motif sur un téléphone */
 }
 
 .dash-table tr.total td {
@@ -1611,6 +1641,7 @@ span.cite {
 
 .who-button {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: 2px;
   padding: 6px 10px;
@@ -1799,7 +1830,7 @@ span.cite {
 }
 
 .sem-filter {
-  min-width: 260px;
+  width: min(260px, 100%);
 }
 
 .sem-tables {
@@ -1868,6 +1899,51 @@ span.cite {
   border-radius: var(--radius-m);
   box-shadow: var(--creux-1);
   background: var(--creux);
+}
+
+
+/* --- Téléphone : pages d'administration ---------------------------------------------- */
+@media (max-width: 760px) {
+  .dash-filters .segmented {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .dash-steps .bar {
+    width: 28%;
+  }
+
+  /* Colonnes d'une table : nom et type sur une ligne, description en dessous */
+  .sem-table .dash-table,
+  .sem-table .dash-table tbody,
+  .sem-table .dash-table tr {
+    display: block;
+  }
+
+  .sem-table .dash-table thead {
+    display: none;
+  }
+
+  .sem-table .dash-table tr {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid #efedec;
+  }
+
+  .sem-table .dash-table td {
+    padding: 0;
+    border: none;
+  }
+
+  .sem-table .dash-table td:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .sem-head .dash-title {
+    margin-top: 4px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
