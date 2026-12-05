@@ -22,6 +22,7 @@ from app.routes_auth import router as auth_router
 from app.routes_documents import collections_router
 from app.routes_documents import router as documents_router
 from app.routes_llm import router as llm_router
+from app.routes_semantic import router as semantic_router
 from app.routes_voice import router as voice_router
 
 logging.basicConfig(level=logging.INFO)
@@ -70,6 +71,7 @@ app.include_router(collections_router, dependencies=[Depends(current_user)])
 app.include_router(ask_router, dependencies=[Depends(current_user)])
 app.include_router(voice_router, dependencies=[Depends(current_user)])
 app.include_router(admin_router, dependencies=[Depends(admin_user)])
+app.include_router(semantic_router, dependencies=[Depends(admin_user)])
 
 
 # Interface web (phase 8) : application React construite dans l'image (api/Dockerfile), servie

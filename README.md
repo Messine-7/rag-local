@@ -75,6 +75,10 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `GET /admin/stats` | file d'attente en ce moment, durée de chaque étape des dernières questions (voir « Durée des étapes ») |
 | `GET /admin/monitoring/system` | supervision : GPU, processeur, mémoire, modèles chargés (GPU ou processeur), services, alertes (voir « Supervision ») |
 | `GET /admin/monitoring/questions?hours=24` | supervision : questions, échecs, durées par période et par étape, par mode et par utilisateur, erreurs, tentatives interdites |
+| `GET /admin/semantic` | couche sémantique : tables et colonnes de la base métier (descriptions d'origine et effectives), synonymes, indicateurs, jointures, règles (voir « Couche sémantique ») |
+| `PUT /admin/semantic/descriptions` | description d'une table (`column` vide) ou d'une colonne ; `description` vide : retour à celle de la base |
+| `POST /admin/semantic/entries` / `PUT …/{id}` / `DELETE …/{id}` | entrée de la couche sémantique (`kind` : `synonym`, `metric`, `join`, `rule` ; `term`, `definition`, `tables`) |
+| `GET /admin/semantic/preview` | schéma et couche sémantique tels que les reçoit le modèle qui écrit le SQL |
 | `GET /documents/{id}` | état d'un document : `pending` → `processing` → `ready`, ou `failed` avec `error` |
 
 Documentation interactive : `/docs` (bouton « Authorize » pour y coller un jeton).
@@ -293,8 +297,8 @@ refusée à tort ; les tests ([test_security.py](tests/test_security.py)) fixent
 
 ## Supervision
 
-Onglet **Supervision** de l'interface (admins seulement ; un non-admin qui appelle les routes
-est refusé et noté), relu toutes les 5 s pour l'état du système, toutes les 30 s pour le
+Page **Supervision** de l'interface : clic sur son prénom en bas du volet (admins seulement,
+menu d'administration ; un non-admin qui appelle les routes est refusé et noté), relu toutes les 5 s pour l'état du système, toutes les 30 s pour le
 bilan des questions ([Dashboard.tsx](web/src/Dashboard.tsx), [app/monitoring.py](api/app/monitoring.py)) :
 
 - **alertes** : modèle chargé hors du GPU (cas d'un échec d'initialisation CUDA dans WSL :
@@ -314,6 +318,27 @@ Les mesures de chaque question sont gardées dans `question_stats`
 ([013_monitoring.sql](api/app/migrations/013_monitoring.sql)) : issue, mode, modèle, durées
 par étape, tokens, jamais le texte. Ajout seul pour l'API, lecture réservée aux admins. Elles
 survivent aux redémarrages, contrairement à `GET /admin/stats`.
+
+## Couche sémantique
+
+Ce que les admins ajoutent au schéma de la base métier pour que le modèle parle le langage de
+l'entreprise (phase 8.5, [app/semantic.py](api/app/semantic.py),
+[014_semantic_layer.sql](api/app/migrations/014_semantic_layer.sql)). Page **Couche
+sémantique** du menu d'administration (clic sur son prénom en bas du volet,
+[Semantic.tsx](web/src/Semantic.tsx)) :
+
+- **descriptions** de tables et de colonnes : remplacent, pour le modèle, le `COMMENT ON` de
+  la base métier ; vide : retour à l'originale ;
+- **synonymes** (« écoute » → un titre vendu, `invoice_line`), **indicateurs** (« chiffre
+  d'affaires » = `sum(invoice.total)`), **jointures recommandées** (track → album → artist),
+  **règles** (« l'année dernière » = l'année civile précédente) ;
+- **aperçu** : le schéma et la couche tels que les reçoit le modèle qui écrit le SQL.
+
+Le bloc est ajouté au prompt du SQL après le schéma ; synonymes et indicateurs sont aussi
+donnés à l'aiguillage du mode auto (« vocabulaire de la base »). Une entrée qui cite des
+tables n'est montrée qu'aux utilisateurs autorisés sur **toutes** ces tables : rien ne fuit
+d'une table interdite. Lecture par l'API pour tous, écriture réservée aux admins (API et
+Row-Level Security) ; chaque modification va au journal d'accès (`op` : `semantic_…`).
 
 ## Base métier (Text-to-SQL, phase 6)
 

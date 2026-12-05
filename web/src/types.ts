@@ -217,3 +217,35 @@ export interface QuestionsReport {
   }[];
   security: SecurityEvent[];
 }
+
+// --- Couche sémantique (GET /admin/semantic) ----------------------------------------------
+
+export type SemanticKind = "synonym" | "metric" | "join" | "rule";
+
+export interface SemanticEntry {
+  id: number;
+  kind: SemanticKind;
+  term: string;
+  definition: string;
+  tables: string[];
+}
+
+export interface SemanticColumn {
+  name: string;
+  type: string;
+  original: string | null;
+  description: string | null;
+}
+
+export interface SemanticTable {
+  name: string;
+  ready: boolean;
+  original: string | null;
+  description: string | null;
+  columns: SemanticColumn[];
+}
+
+export interface SemanticLayer {
+  tables: SemanticTable[];
+  entries: SemanticEntry[];
+}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { deleteConversation } from "./api";
 import type { ConversationSummary, User } from "./types";
 
@@ -12,7 +12,14 @@ interface Props {
   onImport: () => void;
   onClose: () => void;
   onLogout: () => void;
+  onAdmin: (page: AdminPage) => void; // admins : supervision, couche sémantique
 }
+
+export type AdminPage = "monitoring" | "semantic";
+const ADMIN_PAGES: [AdminPage, string, string][] = [
+  ["monitoring", "Supervision", "système, questions, erreurs, tentatives interdites"],
+  ["semantic", "Couche sémantique", "vocabulaire et descriptions de la base métier"],
+];
 
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
 
@@ -23,6 +30,23 @@ export const normalize = (text: string) =>
 export default function Sidebar(props: Props) {
   const { user, conversations, current, canImport } = props;
   const [query, setQuery] = useState("");
+  const [menu, setMenu] = useState(false);
+  const footer = useRef<HTMLElement>(null);
+
+  // Menu d'administration : fermé par Échap ou par un clic ailleurs
+  useEffect(() => {
+    if (!menu) return;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !footer.current?.contains(event.target as Node))
+        setMenu(false);
+    };
+    window.addEventListener("keydown", close);
+    window.addEventListener("pointerdown", close);
+    return () => {
+      window.removeEventListener("keydown", close);
+      window.removeEventListener("pointerdown", close);
+    };
+  }, [menu]);
 
   const shown = useMemo(() => {
     const words = normalize(query).split(/\s+/).filter(Boolean);
@@ -96,11 +120,41 @@ export default function Sidebar(props: Props) {
         ))}
       </nav>
 
-      <footer className="sidebar-footer">
-        <span className="who">
-          {user.username}
-          {user.is_admin && <span className="badge">admin</span>}
-        </span>
+      <footer className="sidebar-footer" ref={footer}>
+        {user.is_admin ? (
+          <button
+            className="who who-button"
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            title="Administration"
+            onClick={() => setMenu(!menu)}
+          >
+            {user.username}
+            <span className="badge">admin</span>
+            <svg aria-hidden className="who-caret" viewBox="0 0 10 6" width="10" height="6">
+              <path d="M1 5l4-4 4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        ) : (
+          <span className="who">{user.username}</span>
+        )}
+        {menu && (
+          <div className="admin-menu" role="menu" aria-label="Administration">
+            {ADMIN_PAGES.map(([page, label, hint]) => (
+              <button
+                key={page}
+                role="menuitem"
+                onClick={() => {
+                  setMenu(false);
+                  props.onAdmin(page);
+                }}
+              >
+                <strong>{label}</strong>
+                <span>{hint}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <button className="link" onClick={props.onLogout}>
           Se déconnecter
         </button>

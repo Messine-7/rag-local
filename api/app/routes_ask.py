@@ -94,6 +94,7 @@ from app.retrieval import search
 from app.rewrite import rewrite_question
 from app.routing import RouteChoice, accessible_collections, choose_route
 from app.security import REFUSALS, Flag, inspect_question, sql_flag
+from app.semantic import load_layer, semantic_text, vocabulary_text
 from app.text_to_sql import (
     EMPTY_ANSWER,
     IMPOSSIBLE_ANSWER,
@@ -707,7 +708,9 @@ async def _plan_sql(
             if not tables:
                 return Plan(messages=None, fixed_answer=NO_TABLE_ANSWER, unanswerable=True)
             with step("schema"):
-                schema = await schema_text(metier, tables)
+                layer = await load_layer(conn)  # couche sémantique (phase 8.5)
+                schema = await schema_text(metier, tables, layer.descriptions)
+                semantic = semantic_text(layer, tables)
 
             usage = Usage(0, 0)
             failures: list[tuple[str, str]] = []
@@ -737,7 +740,7 @@ async def _plan_sql(
                 try:
                     with step("sql_generate"):
                         generation = await llm.chat(
-                            build_sql_messages(question, schema, history, failures),
+                            build_sql_messages(question, schema, history, failures, semantic),
                             model=model,
                             max_tokens=settings.sql_max_tokens,
                             temperature=0.0,
@@ -841,10 +844,19 @@ async def _route(
     if getattr(req, "collections", None):  # collections demandées : c'est une question rag
         return RouteChoice("rag", "collections_filter")
     tables: list[BusinessTable] = []
+    vocabulary = ""
     try:
         async with query_connection(settings.metier_database_url) as metier:
             names = set(await allowed_tables(conn, metier, is_admin=caller.user.is_admin))
-            tables = [t for t in await describe_tables(metier) if t.name in names]
+            layer = await load_layer(conn)
+            tables = [
+                dataclasses.replace(
+                    t, description=layer.descriptions.get((t.name, ""), t.description)
+                )
+                for t in await describe_tables(metier)
+                if t.name in names
+            ]
+            vocabulary = vocabulary_text(layer, names)
     except MetierUnavailable:
         pass  # pas de base métier : documents
     return await choose_route(
@@ -855,6 +867,7 @@ async def _route(
         history=history,
         model=model,
         reasoning_effort=settings.ask_reasoning_effort or None,
+        vocabulary=vocabulary,
     )
 
 

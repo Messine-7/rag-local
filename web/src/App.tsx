@@ -4,18 +4,22 @@ import Chat from "./Chat";
 import Dashboard from "./Dashboard";
 import ImportPanel from "./ImportPanel";
 import Login from "./Login";
-import Sidebar from "./Sidebar";
+import Semantic from "./Semantic";
+import Sidebar, { type AdminPage } from "./Sidebar";
 import Voice from "./Voice";
 import type { Collection, ConversationSummary, User } from "./types";
 
 const PANEL_KEY = "rag.panel"; // volet ouvert ou masqué, retenu par navigateur
-const MODE_KEY = "rag.mode"; // chat écrit, mode vocal ou supervision, retenu par navigateur
-type ViewMode = "chat" | "voice" | "monitoring";
+const MODE_KEY = "rag.mode"; // chat écrit ou mode vocal, retenu par navigateur
+type ViewMode = "chat" | "voice";
+const ADMIN_TITLE: Record<AdminPage, string> = {
+  monitoring: "Supervision",
+  semantic: "Couche sémantique",
+};
 
 function initialMode(): ViewMode {
   try {
-    const saved = localStorage.getItem(MODE_KEY);
-    return saved === "voice" || saved === "monitoring" ? saved : "chat";
+    return localStorage.getItem(MODE_KEY) === "voice" ? "voice" : "chat";
   } catch {
     return "chat";
   }
@@ -40,9 +44,12 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(initialPanel);
   const [importing, setImporting] = useState(false);
   const [view, setView] = useState<ViewMode>(initialMode);
+  // Page d'administration ouverte depuis le nom (admins), par-dessus le chat
+  const [adminPage, setAdminPage] = useState<AdminPage | null>(null);
 
   const changeView = (next: ViewMode) => {
     setView(next);
+    setAdminPage(null);
     try {
       localStorage.setItem(MODE_KEY, next);
     } catch {
@@ -95,14 +102,14 @@ export default function App() {
   const writable = collections.filter((c) => c.permission === "write");
   const select = (id: number | null) => {
     setCurrent(id);
+    setAdminPage(null);
     if (narrow()) togglePanel(false);
   };
-  // Supervision : admins seulement (l'API refuse les autres, et le note)
-  const shown: ViewMode = view === "monitoring" && !user.is_admin ? "chat" : view;
-  const title =
-    shown === "monitoring"
-      ? "Supervision"
-      : (conversations.find((c) => c.id === current)?.title ?? "Nouvelle conversation");
+  // Pages d'administration : admins seulement (l'API refuse les autres, et le note)
+  const page = user.is_admin ? adminPage : null;
+  const title = page
+    ? ADMIN_TITLE[page]
+    : (conversations.find((c) => c.id === current)?.title ?? "Nouvelle conversation");
 
   return (
     <div className={`layout${panelOpen ? " panel-open" : ""}`}>
@@ -118,6 +125,10 @@ export default function App() {
         }}
         onImport={() => setImporting(true)}
         onClose={() => togglePanel(false)}
+        onAdmin={(next) => {
+          setAdminPage(next);
+          if (narrow()) togglePanel(false);
+        }}
         onLogout={async () => {
           await logout().catch(() => undefined);
           signedOut();
@@ -142,14 +153,13 @@ export default function App() {
               [
                 ["chat", "Chat"],
                 ["voice", "Vocal"],
-                ...(user.is_admin ? ([["monitoring", "Supervision"]] as const) : []),
               ] as const
             ).map(([value, label]) => (
               <button
                 key={value}
                 role="radio"
-                aria-checked={shown === value}
-                className={shown === value ? "on" : ""}
+                aria-checked={!page && view === value}
+                className={!page && view === value ? "on" : ""}
                 onClick={() => changeView(value)}
               >
                 {label}
@@ -157,9 +167,11 @@ export default function App() {
             ))}
           </div>
         </header>
-        {shown === "monitoring" ? (
+        {page === "monitoring" ? (
           <Dashboard onUnauthorized={signedOut} />
-        ) : shown === "chat" ? (
+        ) : page === "semantic" ? (
+          <Semantic onUnauthorized={signedOut} />
+        ) : view === "chat" ? (
           <Chat
             conversationId={current}
             onConversationStarted={(id) => setCurrent(id)}

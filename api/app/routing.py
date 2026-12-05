@@ -82,6 +82,7 @@ def build_route_messages(
     collections: list[tuple[str, list[str]]],
     tables: list[BusinessTable],
     history: list[Message],
+    vocabulary: str = "",
 ) -> list[dict[str, str]]:
     docs = "\n".join(
         f"- {name}" + (f" : {', '.join(files)}" if files else "") for name, files in collections
@@ -98,6 +99,8 @@ def build_route_messages(
             lines.append(f"Assistant (source : {source}) : {_short(m.content)}")
     conversation = ("Conversation :\n" + "\n".join(lines) + "\n\n") if lines else ""
     system = f"{ROUTE_PROMPT}\n\nCollections de documents :\n{docs}\n\nTables de la base :\n{base}"
+    if vocabulary:  # couche sémantique : ces mots relèvent de la base
+        system += f"\n\nVocabulaire de la base (synonymes, indicateurs) :\n{vocabulary}"
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": f"{conversation}Question : {question}"},
@@ -124,6 +127,7 @@ async def choose_route(
     history: list[Message],
     model: str,
     reasoning_effort: str | None,
+    vocabulary: str = "",
 ) -> RouteChoice:
     if not tables:
         return RouteChoice("rag", "no_table")
@@ -131,7 +135,7 @@ async def choose_route(
         return RouteChoice("sql", "no_collection")
     try:
         generation = await llm.chat(
-            build_route_messages(question, collections, tables, history),
+            build_route_messages(question, collections, tables, history, vocabulary),
             model=model,
             max_tokens=10,
             temperature=0.0,

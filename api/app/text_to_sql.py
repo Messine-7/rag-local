@@ -102,10 +102,17 @@ class InvalidQuery(Exception):
 # --- Schéma montré au LLM -------------------------------------------------------------------
 
 
-async def schema_text(conn: psycopg.AsyncConnection, tables: list[str]) -> str:
+async def schema_text(
+    conn: psycopg.AsyncConnection,
+    tables: list[str],
+    descriptions: dict[tuple[str, str], str] | None = None,
+) -> str:
     """Description des tables autorisées : colonnes, types, descriptions, clés primaires et
     étrangères (vers des tables autorisées seulement). Lue dans pg_catalog : metier_query n'a
-    aucun droit sur les tables, et information_schema ne montre que les colonnes lisibles."""
+    aucun droit sur les tables, et information_schema ne montre que les colonnes lisibles.
+    descriptions : celles de la couche sémantique (app.semantic), qui remplacent les
+    COMMENT ON ; clé (table, colonne), colonne '' pour la table."""
+    descriptions = descriptions or {}
     cur = await conn.execute(
         "SELECT c.relname, obj_description(c.oid, 'pg_class'), a.attname,"
         " format_type(a.atttypid, a.atttypmod), a.attnotnull, col_description(c.oid, a.attnum)"
@@ -133,6 +140,8 @@ async def schema_text(conn: psycopg.AsyncConnection, tables: list[str]) -> str:
     blocks: list[str] = []
     current = None
     for table, table_doc, name, type_, not_null, doc in columns:
+        table_doc = descriptions.get((table, ""), table_doc)
+        doc = descriptions.get((table, name), doc)
         if table != current:
             if current is not None:
                 blocks[-1] += "".join(f"\n  {k}" for k in keys.get(current, []))
@@ -155,10 +164,21 @@ def _history_text(m: Message) -> str:
 
 
 def build_sql_messages(
-    question: str, schema: str, history: list[Message], failures: list[tuple[str, str]]
+    question: str,
+    schema: str,
+    history: list[Message],
+    failures: list[tuple[str, str]],
+    semantic: str = "",
 ) -> list[dict[str, str]]:
-    """Prompt de génération ; failures : requêtes déjà essayées et leur erreur."""
-    messages = [{"role": "system", "content": f"{SQL_PROMPT}\n\nSchéma :\n\n{schema}"}]
+    """Prompt de génération ; failures : requêtes déjà essayées et leur erreur ; semantic :
+    couche sémantique (app.semantic.semantic_text), à suivre en priorité."""
+    system = f"{SQL_PROMPT}\n\nSchéma :\n\n{schema}"
+    if semantic:
+        system += (
+            "\n\nCouche sémantique de l'entreprise (à appliquer en priorité : un mot de la "
+            f"question défini ici a ce sens-là) :\n\n{semantic}"
+        )
+    messages = [{"role": "system", "content": system}]
     messages += [{"role": m.role, "content": _history_text(m)} for m in history]
     messages.append({"role": "user", "content": question})
     for query, error in failures:

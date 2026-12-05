@@ -11,6 +11,8 @@ import type {
   DocumentInfo,
   IngestChoice,
   QuestionsReport,
+  SemanticEntry,
+  SemanticLayer,
   SystemSnapshot,
   User,
 } from "./types";
@@ -123,6 +125,33 @@ export const getSystem = (signal?: AbortSignal) =>
 
 export const getQuestionsReport = (hours: number, signal?: AbortSignal) =>
   request<QuestionsReport>(`/admin/monitoring/questions?hours=${hours}`, { signal });
+
+// --- Couche sémantique (phase 8.5, admins) -----------------------------------------------
+
+export const getSemantic = () => request<SemanticLayer>("/admin/semantic");
+
+export const setSemanticDescription = (table: string, column: string, description: string) =>
+  request<SemanticLayer>("/admin/semantic/descriptions", {
+    method: "PUT",
+    body: JSON.stringify({ table, column, description }),
+  });
+
+export type SemanticEntryInput = Omit<SemanticEntry, "id">;
+
+export const addSemanticEntry = (entry: SemanticEntryInput) =>
+  request<SemanticEntry>("/admin/semantic/entries", { method: "POST", body: JSON.stringify(entry) });
+
+export const updateSemanticEntry = (id: number, entry: SemanticEntryInput) =>
+  request<SemanticEntry>(`/admin/semantic/entries/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(entry),
+  });
+
+export const deleteSemanticEntry = (id: number) =>
+  request<void>(`/admin/semantic/entries/${id}`, { method: "DELETE" });
+
+export const getSemanticPreview = () =>
+  request<{ schema: string; semantic: string }>("/admin/semantic/preview");
 
 // --- Mode vocal (phase 8.3) ---------------------------------------------------------------
 

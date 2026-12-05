@@ -391,6 +391,7 @@ textarea::placeholder {
 }
 
 .sidebar-footer {
+  position: relative;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1604,6 +1605,269 @@ span.cite {
   .dash-grid-cards.two {
     grid-template-columns: 1fr;
   }
+}
+
+/* --- Menu d'administration (prénom de l'admin, phase 8.5) ------------------------------ */
+
+.who-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px;
+  margin-left: -10px;
+  box-shadow: none;
+  background: none;
+}
+
+.who-button:hover,
+.who-button[aria-expanded="true"] {
+  box-shadow: var(--relief-1);
+}
+
+.who-caret {
+  margin-left: 8px;
+  color: var(--texte-2);
+  transition: transform var(--duree-courte) var(--courbe-matiere);
+}
+
+.who-button[aria-expanded="false"] .who-caret {
+  transform: rotate(180deg);
+}
+
+.admin-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-l);
+  background: var(--scene);
+  box-shadow: var(--relief-3);
+}
+
+.admin-menu button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  box-shadow: none;
+  transform: none;
+}
+
+.admin-menu button:hover,
+.admin-menu button:focus-visible {
+  box-shadow: var(--creux-1);
+}
+
+.admin-menu button span {
+  font-size: 12.5px;
+  color: var(--texte-2);
+}
+
+/* --- Couche sémantique (phase 8.5) --------------------------------------------------- */
+
+.sem-intro {
+  margin: 8px 0 0;
+  max-width: 820px;
+}
+
+.sem-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sem-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sem-entries li {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 13.5px;
+  border-bottom: 1px solid #efedec;
+}
+
+.sem-entries li:last-child {
+  border-bottom: none;
+}
+
+.sem-entry-actions {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.sem-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.sem-tags span {
+  font-size: 11.5px;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  box-shadow: var(--creux-1);
+  color: var(--texte-2);
+}
+
+.sem-empty {
+  align-self: flex-start;
+}
+
+.sem-form label,
+.sem-form fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.sem-form label > span,
+.sem-form legend {
+  font-weight: 600;
+  color: var(--texte-2);
+}
+
+.sem-form legend .muted {
+  font-weight: 400;
+}
+
+.sem-form fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sem-form textarea {
+  resize: vertical;
+}
+
+.sem-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.sem-form .sem-chips label {
+  flex-direction: row;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  box-shadow: var(--relief-1);
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.sem-form .sem-chips label.on {
+  box-shadow: var(--creux-1);
+  color: var(--acier);
+  font-weight: 600;
+}
+
+.sem-chips input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sem-chips label:focus-within {
+  outline: 2px solid var(--acier);
+  outline-offset: 2px;
+}
+
+.sem-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sem-filter {
+  min-width: 260px;
+}
+
+.sem-tables {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sem-table summary {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.sem-table summary::before {
+  content: "▸";
+  color: var(--texte-2);
+  transition: transform var(--duree-courte) var(--courbe-matiere);
+}
+
+.sem-table[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.sem-table summary::-webkit-details-marker {
+  display: none;
+}
+
+.sem-desc {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sem-desc input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.sem-desc.overridden input {
+  color: var(--acier);
+  font-weight: 500;
+}
+
+.sem-desc button.small {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.sem-table .dash-table td {
+  vertical-align: middle;
+}
+
+.sem-pre {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  border-radius: var(--radius-m);
+  box-shadow: var(--creux-1);
+  background: var(--creux);
 }
 
 @media (prefers-reduced-motion: reduce) {
