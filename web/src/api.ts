@@ -10,6 +10,8 @@ import type {
   ConversationSummary,
   DocumentInfo,
   IngestChoice,
+  QuestionsReport,
+  SystemSnapshot,
   User,
 } from "./types";
 
@@ -113,6 +115,14 @@ export async function* askStream(body: AskBody, signal: AbortSignal): AsyncGener
   }
   yield* parser.flush();
 }
+
+// --- Supervision (phase 8.4, admins) -----------------------------------------------------
+
+export const getSystem = (signal?: AbortSignal) =>
+  request<SystemSnapshot>("/admin/monitoring/system", { signal });
+
+export const getQuestionsReport = (hours: number, signal?: AbortSignal) =>
+  request<QuestionsReport>(`/admin/monitoring/questions?hours=${hours}`, { signal });
 
 // --- Mode vocal (phase 8.3) ---------------------------------------------------------------
 

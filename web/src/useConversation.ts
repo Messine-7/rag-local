@@ -106,6 +106,7 @@ export function useConversation({
             citations: payload.citations,
             sql: payload.sql,
             searchQuery: payload.search_query,
+            security: payload.security ?? null,
           }));
         } else if (name === "token") {
           onToken?.(payload.text);

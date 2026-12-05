@@ -10,11 +10,16 @@
  * - `reflexion` (le RAG réfléchit) : six anneaux de plus sortent du fond, un par un, et les
  *   anneaux s'écartent (extérieurs vers le bord, intérieurs vers le centre) ; tout revient
  *   en place après.
+ * - `alerte` (tentative interdite) : certains anneaux passent en rouge pastel.
  */
 import { type CSSProperties, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
 const L = 1080, H = 1350, CX = 540, CY = 675;
 const COULEUR = { scene: "#FAF9F8", creux: "#EFEDEC", ombre: "#1C1C1E", lumiere: "#FFFFFF" };
+/** Alerte : rouge pastel, en relief et en creux */
+const ALERTE = { scene: "#F6D5D2", creux: "#EDBFBA" };
+/** Anneaux qui rougissent (un sur deux environ, de l'extérieur vers le centre) */
+const ANNEAUX_ALERTE = new Set(["A", "D", "Z", "F", "K", "R", "T"]);
 const COURBE_MATIERE = "cubic-bezier(0.2, 0.7, 0.2, 1)";
 
 /* ---------- Géométrie ---------- */
@@ -236,6 +241,7 @@ export default function Hologramme({
   fond = true, // dessine la scène #FAF9F8 derrière
   carre = false, // cadre carré serré autour des anneaux, au lieu du 1080 × 1350 LinkedIn
   reflexion, // true : anneaux en plus et écartés ; absent : les anneaux de réflexion ne sont pas dessinés
+  alerte = false, // tentative interdite : certains anneaux en rouge pastel
   titre, // texte pour les lecteurs d'écran ; sans titre, l'image est décorative
   className,
   style,
@@ -247,6 +253,7 @@ export default function Hologramme({
   fond?: boolean;
   carre?: boolean;
   reflexion?: boolean;
+  alerte?: boolean;
   titre?: string;
   className?: string;
   style?: CSSProperties;
@@ -304,6 +311,7 @@ export default function Hologramme({
     .${p("rot")} { transform-box: view-box; transform-origin: ${CX}px ${CY}px; animation-name: ${p("tour")};
       animation-timing-function: linear; animation-iteration-count: infinite; will-change: transform; }
     .${p("calque")} { animation: ${p("entree")} 900ms ${COURBE_MATIERE} both; }
+    .${p("teinte")} { transition: fill ${DUREE_ECART}ms ${COURBE_MATIERE}; }
     .${p("ecart")} { transform-box: view-box; transform-origin: ${CX}px ${CY}px;
       transition: transform ${DUREE_ECART}ms ${COURBE_MATIERE}, opacity ${DUREE_ECART}ms ${COURBE_MATIERE}; }
     @media (prefers-reduced-motion: reduce) { .${p("rot")}, .${p("calque")} { animation: none; } }
@@ -314,6 +322,7 @@ export default function Hologramme({
     const creux = niveau.startsWith("creux");
     // Anneau de réflexion : sort du fond (opacité, léger grossissement), chacun à son tour ;
     // anneau d'origine : s'écarte. Au retour, tout rentre ensemble.
+    const rouge = alerte && ANNEAUX_ALERTE.has(anneau);
     const rang = RANG_REFLEXION[anneau];
     const enPlus = rang !== undefined;
     const echelle = enPlus ? (actif ? 1 : 0.9) : actif ? (ECART[anneau] ?? 1) : 1;
@@ -333,7 +342,15 @@ export default function Hologramme({
             animationPlayState: enPause ? "paused" : "running",
           }}
         >
-          <path d={d} fill={creux && !cycle ? COULEUR.creux : COULEUR.scene} opacity={cycle ? 0 : undefined}>
+          <path
+            d={d}
+            className={cycle ? undefined : p("teinte")}
+            fill={creux && !cycle ? COULEUR.creux : COULEUR.scene}
+            // Couleur par style (et non par attribut) : la transition vers le rouge est douce ;
+            // les arcs qui sortent du fond gardent leur animation de teinte
+            style={cycle ? undefined : { fill: rouge ? (creux ? ALERTE.creux : ALERTE.scene) : undefined }}
+            opacity={cycle ? 0 : undefined}
+          >
             {/* à plat, l'arc se fond dans le fond sans masquer les anneaux qu'il recouvre */}
             {cycle && <animate attributeName="opacity" values="0;1;1;0;0" {...cycle} />}
             {/* un creux prend sa teinte en se creusant */}

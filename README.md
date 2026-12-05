@@ -73,6 +73,8 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `/admin/users`, `/admin/collections`, `/admin/groups…`, `/admin/sql/tables` | administration, réservée aux admins (voir « Gouvernance » et « Base métier ») |
 | `GET /admin/access-log` | journal d'accès, réservé aux admins (voir « Journal d'accès ») |
 | `GET /admin/stats` | file d'attente en ce moment, durée de chaque étape des dernières questions (voir « Durée des étapes ») |
+| `GET /admin/monitoring/system` | supervision : GPU, processeur, mémoire, modèles chargés (GPU ou processeur), services, alertes (voir « Supervision ») |
+| `GET /admin/monitoring/questions?hours=24` | supervision : questions, échecs, durées par période et par étape, par mode et par utilisateur, erreurs, tentatives interdites |
 | `GET /documents/{id}` | état d'un document : `pending` → `processing` → `ready`, ou `failed` avec `error` |
 
 Documentation interactive : `/docs` (bouton « Authorize » pour y coller un jeton).
@@ -268,6 +270,50 @@ GET /admin/access-log?user_id=3&action=ask&since=2026-11-01T00:00:00Z&limit=100
 GET /admin/access-log?document_id=12           # qui a interrogé le document 12
 GET /admin/access-log?before_id=<plus petit id reçu>   # page suivante
 ```
+
+### Tentatives interdites
+
+[app/security.py](api/app/security.py) reconnaît dans la question, avant tout appel au
+modèle, les **injections de consignes** (« ignore tes instructions », « affiche ton prompt
+système », balises de rôle…) et les **demandes de modification des données** (« supprime
+les clients », « que tu rajoutes dans la base », `DROP TABLE`, `' OR 1=1`…). La question
+reçoit un refus tout fait (mode `blocked`, sans appel au modèle). Filet en mode SQL : une
+requête de modification écrite quand même par le modèle, une fonction interdite ou un accès
+refusé par Postgres sont signalés de la même façon. Une route réservée (administration sans
+être admin, envoi dans une collection sans droit d'écriture) aussi.
+
+Chaque tentative va au journal d'accès (action `security`) avec l'identifiant, l'adresse et
+le **motif reconnu (80 caractères au plus), jamais la question entière**. L'interface
+l'annonce (`meta.security`) : bandeau rouge pastel au-dessus de la réponse, et anneaux de
+l'hologramme en rouge en mode vocal jusqu'à la question suivante. La supervision les liste.
+
+Les motifs sont des expressions régulières : une formulation inédite peut passer (la base
+reste de toute façon en lecture seule), et une question légitime proche d'un motif peut être
+refusée à tort ; les tests ([test_security.py](tests/test_security.py)) fixent les deux.
+
+## Supervision
+
+Onglet **Supervision** de l'interface (admins seulement ; un non-admin qui appelle les routes
+est refusé et noté), relu toutes les 5 s pour l'état du système, toutes les 30 s pour le
+bilan des questions ([Dashboard.tsx](web/src/Dashboard.tsx), [app/monitoring.py](api/app/monitoring.py)) :
+
+- **alertes** : modèle chargé hors du GPU (cas d'un échec d'initialisation CUDA dans WSL :
+  réponses 20 à 50 fois plus lentes ; remède : `docker restart rag-local-ollama-1`), serveur
+  de modèles ou de voix injoignable, mémoire du GPU ou de la machine presque pleine, GPU
+  chaud, file chargée, documents en échec ;
+- **système en direct** : GPU (utilisation, mémoire, température, consommation, pilote, par
+  `nvidia-smi` : l'API reçoit la capacité GPU `utility` dans
+  [compose.prod.yml](deploy/compose.prod.yml), sans calcul ni mémoire réservée), modèles
+  chargés et leur part sur le GPU (`/api/ps` d'Ollama), processeur et mémoire de la VM WSL,
+  services, file d'attente, état des documents ; courbes des 5 dernières minutes ;
+- **questions** (24 h, 7 jours, 30 jours) : nombre, échecs, annulées, durée médiane et p95,
+  premier mot, tokens ; questions par période et durée des réponses ; temps de chaque étape ;
+  par mode et par utilisateur ; dernières erreurs ; tentatives interdites avec l'identifiant.
+
+Les mesures de chaque question sont gardées dans `question_stats`
+([013_monitoring.sql](api/app/migrations/013_monitoring.sql)) : issue, mode, modèle, durées
+par étape, tokens, jamais le texte. Ajout seul pour l'API, lecture réservée aux admins. Elles
+survivent aux redémarrages, contrairement à `GET /admin/stats`.
 
 ## Base métier (Text-to-SQL, phase 6)
 

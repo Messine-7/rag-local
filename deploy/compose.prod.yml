@@ -14,6 +14,15 @@ services:
       # rôle metier_query reste sans connexion (Text-to-SQL indisponible), le reste marche.
       METIER_DB_PASSWORD: ${METIER_DB_PASSWORD:-}
       METIER_DATABASE_URL: postgresql://metier_query:${METIER_DB_PASSWORD:-}@db:5432/metier
+    # Supervision (phase 8.4) : nvidia-smi seulement (capacité « utility » : lire l'état du
+    # GPU, sans calcul ni mémoire réservée) pour GET /admin/monitoring/system
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [utility]
 
   worker:
     build: !reset null

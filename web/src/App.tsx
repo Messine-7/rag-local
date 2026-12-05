@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, listCollections, listConversations, logout, me } from "./api";
 import Chat from "./Chat";
+import Dashboard from "./Dashboard";
 import ImportPanel from "./ImportPanel";
 import Login from "./Login";
 import Sidebar from "./Sidebar";
@@ -8,12 +9,13 @@ import Voice from "./Voice";
 import type { Collection, ConversationSummary, User } from "./types";
 
 const PANEL_KEY = "rag.panel"; // volet ouvert ou masqué, retenu par navigateur
-const MODE_KEY = "rag.mode"; // chat écrit ou mode vocal, retenu par navigateur
-type ViewMode = "chat" | "voice";
+const MODE_KEY = "rag.mode"; // chat écrit, mode vocal ou supervision, retenu par navigateur
+type ViewMode = "chat" | "voice" | "monitoring";
 
 function initialMode(): ViewMode {
   try {
-    return localStorage.getItem(MODE_KEY) === "voice" ? "voice" : "chat";
+    const saved = localStorage.getItem(MODE_KEY);
+    return saved === "voice" || saved === "monitoring" ? saved : "chat";
   } catch {
     return "chat";
   }
@@ -95,7 +97,12 @@ export default function App() {
     setCurrent(id);
     if (narrow()) togglePanel(false);
   };
-  const title = conversations.find((c) => c.id === current)?.title ?? "Nouvelle conversation";
+  // Supervision : admins seulement (l'API refuse les autres, et le note)
+  const shown: ViewMode = view === "monitoring" && !user.is_admin ? "chat" : view;
+  const title =
+    shown === "monitoring"
+      ? "Supervision"
+      : (conversations.find((c) => c.id === current)?.title ?? "Nouvelle conversation");
 
   return (
     <div className={`layout${panelOpen ? " panel-open" : ""}`}>
@@ -135,13 +142,14 @@ export default function App() {
               [
                 ["chat", "Chat"],
                 ["voice", "Vocal"],
+                ...(user.is_admin ? ([["monitoring", "Supervision"]] as const) : []),
               ] as const
             ).map(([value, label]) => (
               <button
                 key={value}
                 role="radio"
-                aria-checked={view === value}
-                className={view === value ? "on" : ""}
+                aria-checked={shown === value}
+                className={shown === value ? "on" : ""}
                 onClick={() => changeView(value)}
               >
                 {label}
@@ -149,7 +157,9 @@ export default function App() {
             ))}
           </div>
         </header>
-        {view === "chat" ? (
+        {shown === "monitoring" ? (
+          <Dashboard onUnauthorized={signedOut} />
+        ) : shown === "chat" ? (
           <Chat
             conversationId={current}
             onConversationStarted={(id) => setCurrent(id)}

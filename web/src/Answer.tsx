@@ -14,14 +14,29 @@ export function linkCitations(text: string): string {
   );
 }
 
-const MODE_LABEL: Record<string, string> = { rag: "Documents", sql: "Base métier" };
+const MODE_LABEL: Record<string, string> = {
+  rag: "Documents",
+  sql: "Base métier",
+  blocked: "Refusée",
+};
 
 export default function Answer({ message }: { message: ChatMessage }) {
   const [active, setActive] = useState<number | null>(null);
-  const { content, pending, queue, error, citations, sql } = message;
+  const { content, pending, queue, error, citations, sql, security } = message;
 
   return (
     <article className="answer" aria-busy={pending}>
+      {security && (
+        <div className="security-notice" role="alert">
+          <div className="holo">
+            <Hologramme carre fond={false} alerte />
+          </div>
+          <p>
+            <strong>Demande signalée</strong> : {security.reason}. L'administrateur en est
+            informé.
+          </p>
+        </div>
+      )}
       {pending && !content && (
         <div className="reflexion">
           <Hologramme carre fond={false} reflexion className="holo" />

@@ -191,9 +191,12 @@ export default function Voice(props: ConversationProps) {
 
   const shown = open === "all" ? exchanges : exchanges.filter((x) => x.key === open);
   const active = phase !== "idle";
+  // Tentative interdite dans le dernier échange : anneaux en rouge jusqu'à la question suivante
+  const flagged = exchanges[exchanges.length - 1]?.answer?.security ?? null;
+  const alerte = flagged !== null && phase !== "listening" && phase !== "transcribing";
 
   return (
-    <section className="voice" data-phase={phase}>
+    <section className="voice" data-phase={phase} data-alerte={alerte || undefined}>
       <div className="voice-stage">
         <div
           ref={holo}
@@ -209,11 +212,13 @@ export default function Voice(props: ConversationProps) {
             fond={false}
             intro
             reflexion={phase === "transcribing" || phase === "thinking"}
+            alerte={alerte}
             titre="Assistant vocal"
           />
         </div>
         <p className="voice-status" aria-live="polite">
-          {error ?? STATUS[phase]}
+          {error ??
+            (alerte && phase === "idle" ? `Demande signalée : ${flagged?.reason}` : STATUS[phase])}
         </p>
         <div className="voice-actions">
           <button

@@ -33,6 +33,13 @@ export interface Route {
   fallback: boolean;
 }
 
+/** Tentative interdite reconnue par l'API (app/security.py) */
+export interface SecurityFlag {
+  kind: string;
+  reason: string;
+  match: string;
+}
+
 export interface ConversationSummary {
   id: number;
   title: string;
@@ -96,5 +103,117 @@ export interface ChatMessage {
   latencyMs?: number | null;
   pending?: boolean; // réponse en cours
   queue?: { position: number; wait_s: number } | null; // en file d'attente
+  security?: SecurityFlag | null; // tentative interdite : refusée et signalée
   error?: string | null;
+}
+
+// --- Supervision (GET /admin/monitoring/…) ------------------------------------------------
+
+export interface Alert {
+  level: "critical" | "warning" | "info";
+  text: string;
+}
+
+export interface SystemSnapshot {
+  at: string;
+  version: string;
+  uptime_s: number;
+  gpu: {
+    name?: string;
+    utilization_pct?: number | null;
+    memory_used_mb?: number | null;
+    memory_total_mb?: number | null;
+    temperature_c?: number | null;
+    power_w?: number | null;
+    power_limit_w?: number | null;
+    driver?: string;
+    error?: string;
+  } | null;
+  host: {
+    cpu_pct: number | null;
+    cpus: number | null;
+    memory_total_mb?: number;
+    memory_available_mb?: number;
+    load_1m?: number;
+  } | null;
+  ollama: {
+    ok: boolean;
+    error?: string;
+    models: { name: string; size_mb: number; gpu_pct: number | null; context: number | null }[];
+  };
+  voice: { ok: boolean; error?: string } | null;
+  database: { ok: boolean; latency_ms: number; documents: Record<string, number> };
+  queue: {
+    slots: number;
+    active: number;
+    waiting: number;
+    max_waiting: number;
+    average_seconds: number;
+  };
+  alerts: Alert[];
+}
+
+export interface SeriesPoint {
+  t: string;
+  ok: number;
+  failed: number;
+  cancelled: number;
+  flagged: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+}
+
+export interface SecurityEvent {
+  id: number;
+  at: string;
+  user_id: number | null;
+  username: string | null;
+  client: string | null;
+  kind: string;
+  reason: string;
+  match: string | null;
+  path: string | null;
+  conversation_id: number | null;
+}
+
+export interface QuestionsReport {
+  hours: number;
+  bucket: "hour" | "day";
+  since: string;
+  totals: {
+    questions: number;
+    ok: number;
+    failed: number;
+    cancelled: number;
+    flagged: number;
+    users: number;
+    p50_ms: number | null;
+    p95_ms: number | null;
+    first_token_p50_ms: number | null;
+    prompt_tokens: number;
+    completion_tokens: number;
+    failed_logins: number;
+  };
+  series: SeriesPoint[];
+  steps: { step: string; count: number; p50_ms: number; p95_ms: number }[];
+  modes: { mode: string; questions: number; failed: number; p50_ms: number | null }[];
+  users: {
+    user_id: number | null;
+    username: string | null;
+    questions: number;
+    failed: number;
+    flagged: number;
+    last_at: string;
+  }[];
+  errors: {
+    at: string;
+    username: string | null;
+    outcome: string;
+    status: number | null;
+    mode: string | null;
+    model: string | null;
+    error: string | null;
+    total_ms: number | null;
+  }[];
+  security: SecurityEvent[];
 }

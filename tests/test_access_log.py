@@ -117,14 +117,18 @@ def test_admin_actions(anon_client, admin_headers, bob, sql):
 def test_only_admins_read_the_log(anon_client, admin_headers, bob):
     assert anon_client.get("/admin/access-log", headers=bob).status_code == 403
     entries = anon_client.get("/admin/access-log", headers=admin_headers).json()
-    # Du plus récent au plus ancien : connexion de bob, puis celle de l'admin
+    # Du plus récent au plus ancien : tentative refusée de bob (phase 8.4), sa connexion,
+    # puis celle de l'admin
     assert [(e["action"], e["username"]) for e in entries] == [
+        ("security", "bob"),
         ("login", "bob"),
         ("login", ADMIN_USER),
     ]
+    assert entries[0]["detail"]["kind"] == "forbidden"
+    assert entries[0]["detail"]["path"] == "/admin/access-log"
     only_admin = anon_client.get(
         "/admin/access-log",
-        params={"user_id": entries[1]["user_id"], "action": "login"},
+        params={"user_id": entries[2]["user_id"], "action": "login"},
         headers=admin_headers,
     ).json()
     assert [e["username"] for e in only_admin] == [ADMIN_USER]

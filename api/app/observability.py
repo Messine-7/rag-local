@@ -5,7 +5,8 @@ file, aiguillage, reformulation, embedding, recherche, schéma et génération d
 exécution du SQL, préparation, premier mot, écriture de la réponse, enregistrement. À la
 fin, une ligne JSON par question sur le logger « rag.questions » (lisible par
 « docker compose logs api »), et l'entrée est gardée en mémoire pour GET /admin/stats
-(médiane et p95 de chaque étape sur les dernières questions).
+(médiane et p95 de chaque étape sur les dernières questions), et en base dans
+question_stats (save_entry, phase 8.4) pour la supervision.
 
 Métadonnées seulement, comme le journal d'accès : jamais le texte de la question ni de la
 réponse. Durées en millisecondes.
@@ -22,6 +23,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
+
+import psycopg
+from psycopg.types.json import Jsonb
 
 # Une ligne JSON par question, sans préfixe : facile à filtrer (grep, jq)
 question_log = logging.getLogger("rag.questions")
@@ -143,3 +147,27 @@ class AskStats:
             "queued": sum(1 for e in entries if e.get("queued")),
             "steps": steps,
         }
+
+
+# Champs de l'entrée qui ont leur colonne dans question_stats ; le reste va dans detail
+_COLUMNS = ("outcome", "status", "mode", "model", "security")
+_SKIPPED = ("at", "event", "user_id", "ms")
+
+
+async def save_entry(conn: psycopg.AsyncConnection, entry: dict[str, Any]) -> None:
+    """Mesures d'une question dans question_stats (migration 013), au nom de l'appelant."""
+    detail = {k: v for k, v in entry.items() if k not in _COLUMNS and k not in _SKIPPED}
+    await conn.execute(
+        "INSERT INTO question_stats (user_id, outcome, status, mode, model, security, ms, detail)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            entry.get("user_id"),
+            entry["outcome"],
+            entry.get("status"),
+            entry.get("mode"),
+            entry.get("model"),
+            entry.get("security"),
+            Jsonb(entry.get("ms", {})),
+            Jsonb(detail),
+        ),
+    )

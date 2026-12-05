@@ -234,10 +234,14 @@ async def caller_db(
         yield conn
 
 
-async def admin_user(user: Annotated[User, Depends(current_user)]) -> User:
-    if not user.is_admin:
+async def admin_user(request: Request, caller: Annotated[Caller, Depends(current_caller)]) -> User:
+    if not caller.user.is_admin:
+        # Tentative inscrite au journal d'accès (supervision) avant le refus
+        from app.security import report_forbidden  # app.security importe ce module
+
+        await report_forbidden(request, caller, f"administration : {request.url.path}")
         raise HTTPException(status_code=403, detail="réservé aux administrateurs")
-    return user
+    return caller.user
 
 
 CurrentUser = Annotated[User, Depends(current_user)]

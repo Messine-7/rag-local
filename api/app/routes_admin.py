@@ -19,6 +19,7 @@ from app.audit import Audit
 from app.auth import AdminUser, CallerDB, UserExists, create_user
 from app.config import Settings, get_settings
 from app.metier import BusinessTable, MetierUnavailable, describe_tables, query_connection
+from app.monitoring import questions_report, system_snapshot
 
 router = APIRouter(prefix="/admin", tags=["administration"])
 
@@ -402,6 +403,28 @@ async def ask_stats(request: Request) -> dict[str, Any]:
         },
         **request.app.state.ask_stats.summary(),
     }
+
+
+# --- Supervision (phase 8.4) ------------------------------------------------------------
+
+
+@router.get("/monitoring/system")
+async def monitoring_system(
+    request: Request, conn: CallerDB, settings: Annotated[Settings, Depends(get_settings)]
+) -> dict[str, Any]:
+    """État du système en ce moment : GPU, processeur et mémoire, modèles chargés (et leur
+    place, GPU ou processeur), serveur de voix, base, file d'attente ; alertes."""
+    return await system_snapshot(conn, settings, request.app.state.llm_queue)
+
+
+@router.get("/monitoring/questions")
+async def monitoring_questions(
+    conn: CallerDB, hours: Annotated[int, Query(ge=1, le=24 * 90)] = 24
+) -> dict[str, Any]:
+    """Bilan des questions des dernières heures : nombre, échecs, durées par période et par
+    étape, par mode, par utilisateur ; dernières erreurs ; tentatives interdites (avec
+    l'identifiant de l'appelant)."""
+    return await questions_report(conn, hours)
 
 
 # --- Journal d'accès (phase 5.5) --------------------------------------------------------

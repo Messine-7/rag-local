@@ -16,11 +16,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 
 from app.audit import Audit
-from app.auth import CallerDB, CurrentUser
+from app.auth import CallerDB, CurrentCaller, CurrentUser
 from app.config import Settings, get_settings
 from app.documents import (
     DEFAULT_COLLECTION,
@@ -34,6 +34,7 @@ from app.documents import (
     list_documents,
     next_ingest_window,
 )
+from app.security import report_forbidden
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 collections_router = APIRouter(prefix="/collections", tags=["documents"])
@@ -95,6 +96,8 @@ async def upload_document(
     response: Response,
     user: CurrentUser,
     audit: Audit,
+    request: Request,
+    caller: CurrentCaller,
     collection: Annotated[str, Form()] = DEFAULT_COLLECTION,
     ingest: Annotated[
         Literal["now", "night"] | None,
@@ -115,6 +118,7 @@ async def upload_document(
     except UnknownCollection as exc:
         raise HTTPException(status_code=404, detail=f"collection inconnue : {collection}") from exc
     except CollectionForbidden as exc:
+        await report_forbidden(request, caller, f"envoi dans la collection {collection}")
         raise HTTPException(
             status_code=403, detail=f"pas de droit d'écriture sur la collection {collection}"
         ) from exc

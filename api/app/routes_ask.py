@@ -22,7 +22,7 @@ la requête : ASK_DEFAULT_MODE (auto avec docker compose).
 
 Évènements SSE (stream=true, par défaut) :
   meta  {"conversation_id", "model", "mode", "route", "search_query", "citations": [...],
-         "sql"}
+         "sql", "security"}
                                                             avant le premier mot
   token {"text"}                                            morceaux de la réponse
   done  {"message_id", "prompt_tokens", "completion_tokens", "latency_ms"}
@@ -33,6 +33,14 @@ Avant meta, tant que la question attend sa place dans la file du serveur de mod�
   queued {"position", "wait_s"}                             à chaque changement de position
 File pleine (LLM_MAX_QUEUE) : 503 tout de suite, avec Retry-After.
 stream=false : une seule réponse JSON, quand tout est fini (scripts, tests).
+
+Tentatives interdites (phase 8.4, app.security) : une question qui tente de détourner les
+consignes ou demande de modifier les données reçoit un refus tout fait (mode « blocked »,
+sans appel au modèle) ; elle est inscrite au journal d'accès (action « security ») et
+signalée dans meta.security {"kind", "reason", "match"}. Une requête SQL de modification
+écrite quand même par le modèle, ou refusée par Postgres, est signalée de la même façon.
+
+Chaque question laisse ses mesures dans question_stats (supervision, GET /admin/monitoring).
 """
 
 import asyncio
@@ -81,10 +89,11 @@ from app.metier import (
     query_connection,
     run_query,
 )
-from app.observability import AskStats, Timer, step, use_timer
+from app.observability import AskStats, Timer, save_entry, step, use_timer
 from app.retrieval import search
 from app.rewrite import rewrite_question
 from app.routing import RouteChoice, accessible_collections, choose_route
+from app.security import REFUSALS, Flag, inspect_question, sql_flag
 from app.text_to_sql import (
     EMPTY_ANSWER,
     IMPOSSIBLE_ANSWER,
@@ -103,6 +112,27 @@ log = logging.getLogger(__name__)
 router = APIRouter(tags=["questions"])
 # Pendant l'attente dans la file : nouvelle position envoyée au plus toutes les secondes
 QUEUE_UPDATE_S = 1.0
+
+# Enregistrements de mesures en cours (question_stats) : gardés jusqu'à leur fin
+_persisting: set[asyncio.Task[None]] = set()
+
+
+async def _persist(pool: Any, caller: Caller, entry: dict[str, Any]) -> None:
+    try:
+        async with caller_connection(pool, caller.token_hash) as conn:
+            await save_entry(conn, entry)
+    except Exception:  # la supervision ne doit jamais faire échouer une question
+        log.exception("mesures de la question non enregistrées")
+
+
+def _record(stats: AskStats, pool: Any, caller: Caller, entry: dict[str, Any]) -> None:
+    """Mesures de la question : en mémoire et dans les logs (stats), et en base, sur une
+    connexion à part, sans faire attendre la réponse (même après déconnexion du client)."""
+    stats.record(entry)
+    task = asyncio.create_task(_persist(pool, caller, entry))
+    _persisting.add(task)
+    task.add_done_callback(_persisting.discard)
+
 
 LLM = Annotated[LLMClient, Depends(get_llm)]
 Config = Annotated[Settings, Depends(get_settings)]
@@ -164,11 +194,12 @@ class AskResponse(BaseModel):
     message_id: int
     answer: str
     model: str
-    mode: str  # mode effectif : rag ou sql
+    mode: str  # mode effectif : rag, sql, ou blocked (tentative interdite, refusée)
     route: RouteOut | None  # mode auto seulement
     search_query: str | None  # question reformulée pour la recherche, si question de suivi
     citations: list[Citation]
     sql: SqlResult | None
+    security: dict[str, str] | None = None  # tentative interdite : kind, reason, match
     prompt_tokens: int
     completion_tokens: int
     latency_ms: int
@@ -220,6 +251,7 @@ class Plan:
     model_called: bool = False  # le modèle a servi (génération du SQL comprise)
     usage: Usage = Usage(0, 0)  # tokens déjà consommés (génération du SQL)
     unanswerable: bool = False  # sql : aucune table, ou le modèle a répondu IMPOSSIBLE
+    security: dict[str, Any] | None = None  # tentative interdite reconnue (app.security)
 
 
 @dataclass
@@ -303,7 +335,7 @@ async def ask(
         queue.check()
     except QueueFull as exc:
         log.warning("file pleine : %d en cours, %d en attente", queue.active, queue.waiting)
-        stats.record(timer.entry("queue_full", status=503))
+        _record(stats, pool, caller, timer.entry("queue_full", status=503))
         raise HTTPException(
             status_code=503, detail=str(exc), headers={"Retry-After": str(exc.retry_after)}
         ) from exc
@@ -323,9 +355,10 @@ async def ask(
             outcome = "ok"
         except HTTPException as exc:
             outcome, status = "error", exc.status_code
+            timer.fields["error"] = str(exc.detail)[:200]
             raise
         finally:
-            stats.record(timer.entry(outcome, status=status))
+            _record(stats, pool, caller, timer.entry(outcome, status=status))
         plan = prepared.plan
         return AskResponse(
             conversation_id=prepared.conversation_id,
@@ -337,6 +370,7 @@ async def ask(
             search_query=plan.search_query,
             citations=[Citation(**c) for c in plan.citations],
             sql=SqlResult(**plan.sql) if plan.sql else None,
+            security=plan.security,
             prompt_tokens=usage.prompt_tokens,
             completion_tokens=usage.completion_tokens,
             latency_ms=latency_ms,
@@ -375,6 +409,7 @@ async def _events(ctx: AskContext, queue: LLMQueue, stats: AskStats) -> AsyncIte
                 prepared = await _prepare(ctx, conn)
         except HTTPException as exc:
             outcome, status = "error", exc.status_code
+            ctx.timer.fields["error"] = str(exc.detail)[:200]
             yield _sse("error", {"detail": exc.detail, "status": exc.status_code})
             return
         plan = prepared.plan
@@ -388,6 +423,7 @@ async def _events(ctx: AskContext, queue: LLMQueue, stats: AskStats) -> AsyncIte
                 "search_query": plan.search_query,
                 "citations": plan.citations,
                 "sql": plan.sql,
+                "security": plan.security,
             },
         )
         parts: list[str] = []
@@ -401,6 +437,7 @@ async def _events(ctx: AskContext, queue: LLMQueue, stats: AskStats) -> AsyncIte
                     yield _sse("token", {"text": part})
         except LLMError as exc:
             outcome, status = "error", 503
+            ctx.timer.fields["error"] = f"serveur de modèles indisponible : {exc}"[:200]
             yield _sse("error", {"detail": f"serveur de modèles indisponible : {exc}"})
             return
         async with caller_connection(ctx.pool, ctx.caller.token_hash) as conn:
@@ -420,7 +457,7 @@ async def _events(ctx: AskContext, queue: LLMQueue, stats: AskStats) -> AsyncIte
         raise
     finally:
         queue.leave(ticket)
-        stats.record(ctx.timer.entry(outcome, status=status))
+        _record(stats, ctx.pool, ctx.caller, ctx.timer.entry(outcome, status=status))
 
 
 async def _prepare(ctx: AskContext, conn: psycopg.AsyncConnection) -> Prepared:
@@ -436,6 +473,7 @@ async def _prepare(ctx: AskContext, conn: psycopg.AsyncConnection) -> Prepared:
         sql_attempts=(plan.sql or {}).get("attempts"),
         sql_error=bool((plan.sql or {}).get("error")),
         model_called=plan.model_called or plan.messages is not None,
+        security=(plan.security or {}).get("kind"),
     )
     return prepared
 
@@ -453,6 +491,13 @@ async def _prepare_steps(ctx: AskContext, conn: psycopg.AsyncConnection) -> Prep
     else:
         conversation_id = await create_conversation(conn, ctx.caller.user.id, req.question.strip())
         history = []
+
+    # Tentative interdite (injection, modification) : refus sans appel au modèle, et trace
+    if flag := inspect_question(req.question):
+        await add_message(conn, conversation_id, "user", req.question)
+        await audit("security", conversation_id=conversation_id, **flag.public())
+        refusal = Plan(messages=None, fixed_answer=REFUSALS[flag.kind], security=flag.public())
+        return Prepared(conversation_id, "blocked", None, refusal)
 
     mode = req.mode or settings.ask_default_mode
     route: dict[str, Any] | None = None
@@ -666,10 +711,27 @@ async def _plan_sql(
 
             usage = Usage(0, 0)
             failures: list[tuple[str, str]] = []
+            flagged: Flag | None = None  # requête interdite écrite par le modèle (la première)
+
+            async def signal(error: str) -> None:
+                # Requête de modification, fonction interdite, accès refusé : trace à part,
+                # validée tout de suite
+                nonlocal flagged
+                flag = sql_flag(error)
+                if flag is None or flagged is not None:
+                    return
+                flagged = flag
+                async with caller_connection(pool, caller.token_hash) as log_conn:
+                    await dataclasses.replace(audit, conn=log_conn)(
+                        "security", conversation_id=conversation_id, **flag.public()
+                    )
 
             def finish(*, messages: list[dict[str, str]] | None = None, **kw: Any) -> Plan:
                 # Le modèle a écrit au moins une requête : ses tokens comptent
-                return Plan(messages=messages, model_called=True, usage=usage, **kw)
+                security = flagged.public() if flagged else None
+                return Plan(
+                    messages=messages, model_called=True, usage=usage, security=security, **kw
+                )
 
             for attempt in range(1, settings.sql_max_attempts + 1):
                 try:
@@ -694,6 +756,7 @@ async def _plan_sql(
                     valid = validate(proposed, tables, max_rows=settings.sql_max_rows)
                 except InvalidQuery as exc:
                     failures.append((proposed, str(exc)))
+                    await signal(str(exc))
                     continue
 
                 # Rôle jetable : seulement les tables que la requête lit
@@ -728,6 +791,8 @@ async def _plan_sql(
                     continue
                 except (QueryDenied, QueryTimeout, UnknownTable) as exc:
                     # Pas de nouvelle tentative : refusée par Postgres, ou trop longue
+                    if isinstance(exc, QueryDenied):
+                        await signal(str(exc))
                     sql["error"] = str(exc)
                     answer = f"La requête n'a pas pu être exécutée : {exc}"
                     return finish(fixed_answer=answer, sql=sql)
