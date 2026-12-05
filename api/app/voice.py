@@ -11,10 +11,12 @@ après nettoyage (speakable) : sans renvois [n], sans Markdown, sans tableau.
 """
 
 import re
+import time
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 
-from openai import AsyncOpenAI, OpenAIError
+from openai import APIStatusError, AsyncOpenAI, OpenAIError
 
 from app.config import Settings, get_settings
 
@@ -26,7 +28,59 @@ en a : ils sont retirés avant la lecture."""
 
 
 class VoiceError(Exception):
-    """Le serveur de voix est absent, injoignable, ou a renvoyé une erreur."""
+    """Le serveur de voix est absent, injoignable, ou a renvoyé une erreur.
+
+    server : la panne vient du serveur (injoignable, erreur 5xx : par exemple le GPU
+    inaccessible dans WSL), pas de la demande (audio illisible…) ; elle est signalée dans la
+    supervision (VoiceHealth)."""
+
+    def __init__(self, message: str, *, server: bool = True) -> None:
+        super().__init__(message)
+        self.server = server
+
+
+def _error(exc: OpenAIError) -> VoiceError:
+    status = exc.status_code if isinstance(exc, APIStatusError) else None
+    return VoiceError(str(exc), server=status is None or status >= 500)
+
+
+@dataclass(frozen=True)
+class VoiceFailure:
+    at: float  # horodatage Unix
+    operation: str  # transcription ou lecture
+    error: str
+
+
+class VoiceHealth:
+    """Dernière panne du serveur de voix vue par l'API, par opération (transcription,
+    lecture), effacée au premier succès suivant de la même opération.
+
+    Le /health de speaches répond 200 même quand Whisper ne peut plus se charger sur le GPU
+    (panne du 2026-12-05) : seule une vraie transcription le révèle. La lecture peut marcher
+    pendant ce temps (Piper se rabat sur le processeur) : chaque opération a son état. En
+    mémoire : une seule instance de l'API, et une panne d'avant un redémarrage est périmée."""
+
+    def __init__(self) -> None:
+        self.failures: dict[str, VoiceFailure] = {}
+
+    def succeeded(self, operation: str) -> None:
+        self.failures.pop(operation, None)
+
+    def failed(self, operation: str, error: str) -> None:
+        self.failures[operation] = VoiceFailure(time.time(), operation, error[:300])
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(f.at)),
+                "operation": f.operation,
+                "error": f.error,
+            }
+            for f in sorted(self.failures.values(), key=lambda f: f.at)
+        ]
+
+
+VOICE_HEALTH = VoiceHealth()
 
 
 @dataclass(frozen=True)
@@ -64,7 +118,7 @@ class VoiceClient:
                 response_format="json",
             )
         except OpenAIError as exc:
-            raise VoiceError(str(exc)) from exc
+            raise _error(exc) from exc
         return " ".join(result.text.split())
 
     async def speak(self, text: str) -> Speech:
@@ -80,7 +134,7 @@ class VoiceClient:
                 speed=self._settings.voice_speed,
             )
         except OpenAIError as exc:
-            raise VoiceError(str(exc)) from exc
+            raise _error(exc) from exc
         return Speech(audio=response.content, media_type="audio/mpeg")
 
 

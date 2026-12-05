@@ -2173,48 +2173,167 @@ button.small {
   }
 }
 
-/* Graphique d'une réponse de la base métier (SqlChart.tsx) */
+/* Graphique d'une réponse de la base métier (SqlChart.tsx) : carte blanche en relief,
+   dégradés bleu → cyan, pastilles flottantes */
 .sql-chart {
-  margin: 14px 0 4px;
-  padding: 14px 16px 10px;
-  border-radius: var(--radius-m);
-  background: var(--scene);
-  box-shadow: var(--creux-1);
+  margin: 16px 0 6px;
+  padding: 18px 20px 14px;
+  border-radius: var(--radius-l);
+  background: var(--lumiere);
+  box-shadow: var(--relief-2);
 }
 
 .sql-chart figcaption {
-  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 14px;
+}
+
+.sql-chart figcaption strong {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--encre);
+}
+
+.sql-chart-kind {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #257de0;
+}
+
+.sql-chart-note {
+  margin: 10px 0 0;
+}
+
+.sql-plot {
+  position: relative;
+}
+
+.sql-grid {
+  stroke: #ecebea;
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.sql-pin-line {
+  stroke: #257de0;
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.sql-pin {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: var(--lumiere);
+  box-shadow: 0 4px 14px rgba(37, 125, 224, 0.22), 0 1px 3px rgba(28, 28, 30, 0.1);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--encre);
+  white-space: nowrap;
+}
+
+.sql-hit {
+  transition: opacity 200ms var(--courbe-matiere);
+}
+
+.sql-hit:focus {
+  outline: none;
+}
+
+.sql-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 12.5px;
   color: var(--texte-2);
   margin-bottom: 8px;
 }
 
-.sql-chart > .muted.small {
-  margin: 6px 0 0;
+.sql-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 
-.sql-pie {
+.sql-key {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.sql-key-line {
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.sql-donut {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 18px 28px;
+  gap: 18px 32px;
 }
 
-.sql-pie svg {
+.sql-donut-ring {
+  position: relative;
   flex: none;
-  display: block;
+  filter: drop-shadow(0 10px 18px rgba(37, 125, 224, 0.16));
 }
 
-.sql-pie svg path:focus {
+.sql-donut-ring svg {
+  display: block;
+  overflow: visible;
+}
+
+.sql-slice {
+  transition: transform 300ms var(--courbe-matiere), opacity 200ms var(--courbe-matiere);
+}
+
+.sql-slice:focus {
   outline: none;
 }
 
-.sql-pie-legend {
+.sql-donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  text-align: center;
+}
+
+.sql-donut-center strong {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--encre);
+}
+
+.sql-donut-center span {
+  max-width: 110px;
+  font-size: 12px;
+  color: var(--texte-2);
+}
+
+.sql-donut-legend {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
-  gap: 6px 10px;
+  gap: 8px 12px;
   align-items: center;
   font-size: 13.5px;
   flex: 1 1 220px;
@@ -2222,28 +2341,28 @@ button.small {
   max-width: 380px;
 }
 
-.sql-pie-legend li {
+.sql-donut-legend li {
   display: contents;
 }
 
-.sql-pie-legend li.on .sql-pie-name {
+.sql-donut-legend li.on .sql-donut-name {
   color: var(--encre);
   font-weight: 600;
 }
 
-.sql-pie-name {
+.sql-donut-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--texte-2);
 }
 
-.sql-pie-legend .muted {
+.sql-donut-legend .muted {
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
-.sql-pie-legend strong {
+.sql-donut-legend strong {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -2252,4 +2371,18 @@ button.small {
 .sql-bar-label {
   font-size: 12.5px;
   fill: var(--encre);
+}
+
+@media (max-width: 520px) {
+  .sql-chart {
+    padding: 16px 14px 12px;
+  }
+
+  .sql-donut {
+    justify-content: center;
+  }
+
+  .sql-donut-legend {
+    max-width: none;
+  }
 }

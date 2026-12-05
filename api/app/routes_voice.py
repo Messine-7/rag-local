@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
-from app.voice import VoiceClient, VoiceError, get_voice, speakable
+from app.voice import VOICE_HEALTH, VoiceClient, VoiceError, get_voice, speakable
 
 router = APIRouter(prefix="/voice", tags=["voix"])
 
@@ -29,7 +29,9 @@ class SpeakRequest(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_SPEAK_CHARS)
 
 
-def _unavailable(exc: VoiceError) -> HTTPException:
+def _unavailable(exc: VoiceError, operation: str) -> HTTPException:
+    if exc.server:
+        VOICE_HEALTH.failed(operation, str(exc))
     return HTTPException(status_code=503, detail=f"serveur de voix indisponible : {exc}")
 
 
@@ -48,7 +50,8 @@ async def transcribe(file: UploadFile, voice: Voice, settings: Config) -> Transc
             audio, file.filename or "question.webm", file.content_type or "audio/webm"
         )
     except VoiceError as exc:
-        raise _unavailable(exc) from exc
+        raise _unavailable(exc, "transcription") from exc
+    VOICE_HEALTH.succeeded("transcription")
     return Transcription(text=text)
 
 
@@ -65,5 +68,6 @@ async def speak(req: SpeakRequest, voice: Voice) -> Response:
     try:
         speech = await voice.speak(text)
     except VoiceError as exc:
-        raise _unavailable(exc) from exc
+        raise _unavailable(exc, "lecture") from exc
+    VOICE_HEALTH.succeeded("lecture")
     return Response(content=speech.audio, media_type=speech.media_type)

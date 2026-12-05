@@ -67,6 +67,22 @@ export default function Voice(props: ConversationProps) {
   const panelEnd = useRef<HTMLDivElement>(null);
   const exchanges = exchangesOf(messages);
 
+  // Une réponse arrivée avec un graphique s'ouvre d'elle-même : dans un cadre replié, on ne
+  // verrait que son texte. Seulement pour une réponse attendue ici (pas en rouvrant une
+  // ancienne conversation).
+  const awaited = useRef(new Set<string>());
+  const last = exchanges[exchanges.length - 1];
+  if (last?.answer?.pending) awaited.current.add(last.key);
+  const chartReady =
+    last && !last.answer?.pending && last.answer?.sql?.chart && !last.answer.sql.chart.error
+      ? last.key
+      : null;
+  useEffect(() => {
+    if (!chartReady || !awaited.current.has(chartReady)) return;
+    awaited.current.delete(chartReady);
+    setOpen((o) => (o === "all" ? o : chartReady));
+  }, [chartReady]);
+
   // Niveau sonore (micro ou voix) → taille de l'hologramme, sans repasser par React
   const setLevel = useCallback((level: number) => {
     holo.current?.style.setProperty("--niveau", level.toFixed(3));

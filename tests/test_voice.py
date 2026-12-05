@@ -131,3 +131,55 @@ def test_voice_settings():
     settings = load_settings({"VOICE_BASE_URL": "http://voice:8000/v1", "VOICE_SPEED": "1.2"})
     assert settings.voice_base_url == "http://voice:8000/v1"
     assert settings.voice_speed == 1.2
+
+
+# --- Pannes vues par la supervision -------------------------------------------------------
+
+
+def test_server_failures_are_watched_until_the_next_success(fake_voice):
+    from app.monitoring import alerts_for
+    from app.voice import VOICE_HEALTH
+
+    VOICE_HEALTH.failures.clear()
+    files = {"file": ("q.mp4", b"audio", "audio/mp4")}
+
+    def alerts():
+        voice = {"ok": True, "failures": VOICE_HEALTH.snapshot()}
+        snapshot = {
+            "gpu": None,
+            "host": None,
+            "ollama": {"ok": True, "models": []},
+            "voice": voice,
+            "queue": {"waiting": 0, "max_waiting": 30},
+            "database": {"ok": True, "documents": {}},
+        }
+        return [a for a in alerts_for(snapshot) if "mode vocal" in a["text"]]
+
+    # Erreur du serveur (ex. Whisper qui ne se charge plus sur le GPU) : alerte critique
+    fake_voice.fail = True
+    assert client.post("/voice/transcribe", files=files).status_code == 503
+    [alert] = alerts()
+    assert alert["level"] == "critical"
+    assert "transcription" in alert["text"] and "connexion refusée" in alert["text"]
+    assert "il y a 1 min" in alert["text"] and "wsl --shutdown" in alert["text"]
+
+    # Une lecture réussie n'efface pas la panne de transcription (Piper peut tourner sur CPU)
+    fake_voice.fail = False
+    assert client.post("/voice/speak", json={"text": "Bonjour."}).status_code == 200
+    assert len(alerts()) == 1
+    assert client.post("/voice/transcribe", files=files).status_code == 200
+    assert alerts() == []
+
+
+def test_request_errors_are_not_server_failures(fake_voice):
+    from app.voice import VOICE_HEALTH
+
+    VOICE_HEALTH.failures.clear()
+
+    async def unreadable(audio, filename, content_type):
+        raise VoiceError("audio illisible", server=False)
+
+    fake_voice.transcribe = unreadable
+    files = {"file": ("q.mp4", b"audio", "audio/mp4")}
+    assert client.post("/voice/transcribe", files=files).status_code == 503
+    assert VOICE_HEALTH.snapshot() == []

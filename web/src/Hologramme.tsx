@@ -11,6 +11,12 @@
  *   anneaux s'écartent (extérieurs vers le bord, intérieurs vers le centre) ; tout revient
  *   en place après.
  * - `alerte` (tentative interdite) : certains anneaux passent en rouge pastel.
+ * - `leger` (par défaut sur écran tactile) : ombres sans filtre SVG. Les filtres (flous,
+ *   compositions) sont recalculés à chaque image puisque les anneaux tournent dessous ; Safari
+ *   sur iPhone les calcule sur le processeur, à la résolution de l'écran, et rame. En léger,
+ *   l'ombre et la lumière sont des copies décalées de l'arc (décalage fixe, hors rotation : la
+ *   lumière reste en haut à gauche), sans flou ; les creux gardent leur teinte, sans ombre
+ *   intérieure ; pas d'extrusions en boucle.
  */
 import { type CSSProperties, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -242,6 +248,7 @@ export default function Hologramme({
   carre = false, // cadre carré serré autour des anneaux, au lieu du 1080 × 1350 LinkedIn
   reflexion, // true : anneaux en plus et écartés ; absent : les anneaux de réflexion ne sont pas dessinés
   alerte = false, // tentative interdite : certains anneaux en rouge pastel
+  leger, // ombres sans filtre (voir en tête) ; absent : léger sur écran tactile
   titre, // texte pour les lecteurs d'écran ; sans titre, l'image est décorative
   className,
   style,
@@ -254,6 +261,7 @@ export default function Hologramme({
   carre?: boolean;
   reflexion?: boolean;
   alerte?: boolean;
+  leger?: boolean;
   titre?: string;
   className?: string;
   style?: CSSProperties;
@@ -272,7 +280,9 @@ export default function Hologramme({
     mq.addEventListener("change", maj);
     return () => mq.removeEventListener("change", maj);
   }, []);
-  const avecCycles = cycles && !reduit;
+  const [tactile] = useState(() => !!window.matchMedia?.("(pointer: coarse)").matches);
+  const simple = leger ?? tactile;
+  const avecCycles = cycles && !reduit && !simple;
 
   // Réflexion appliquée une image plus tard : la transition joue aussi quand l'hologramme
   // apparaît déjà en réflexion (chat écrit)
@@ -317,31 +327,58 @@ export default function Hologramme({
     @media (prefers-reduced-motion: reduce) { .${p("rot")}, .${p("calque")} { animation: none; } }
   `;
 
-  const arcTournant = ({ id, anneau, niveau, d }: Arc, cycle: ReglageCycle | null) => {
+  const rotation = (anneau: string): CSSProperties => {
     const { sens, tour } = ANNEAUX[anneau];
-    const creux = niveau.startsWith("creux");
-    // Anneau de réflexion : sort du fond (opacité, léger grossissement), chacun à son tour ;
-    // anneau d'origine : s'écarte. Au retour, tout rentre ensemble.
-    const rouge = alerte && ANNEAUX_ALERTE.has(anneau);
+    return {
+      animationDuration: `${tour / vitesse}s`,
+      animationDirection: sens < 0 ? "reverse" : "normal",
+      animationPlayState: enPause ? "paused" : "running",
+    };
+  };
+
+  // Mode léger : ombre et lumière d'un relief en copies décalées, sans flou ; deux copies
+  // sombres à mi-chemin et aux trois quarts imitent le dégradé du flou
+  const ombresLegeres = ({ id, anneau, niveau, d }: Arc) => {
+    const def = FILTRES[niveau];
+    if (def.type !== "relief") return null;
+    const [ld] = def.lum, [od, , oa] = def.omb;
+    const copies: [number, string, number][] = [
+      [ld * 0.6, COULEUR.lumiere, 0.85],
+      [od * 0.35, COULEUR.ombre, oa * 0.5],
+      [od * 0.7, COULEUR.ombre, oa * 0.4],
+    ];
+    return (
+      <g key={`o-${id}`} className={p("ecart")} style={ecartDe(anneau)}>
+        {copies.map(([dec, couleur, opacite], k) => (
+          <g key={k} transform={`translate(${dec} ${dec})`}>
+            <g className={p("rot")} style={rotation(anneau)}>
+              <path d={d} fill={couleur} fillOpacity={opacite} />
+            </g>
+          </g>
+        ))}
+      </g>
+    );
+  };
+
+  const ecartDe = (anneau: string): CSSProperties => {
     const rang = RANG_REFLEXION[anneau];
     const enPlus = rang !== undefined;
     const echelle = enPlus ? (actif ? 1 : 0.9) : actif ? (ECART[anneau] ?? 1) : 1;
-    const ecart: CSSProperties = {
+    return {
       transform: echelle === 1 ? undefined : `scale(${echelle})`,
       opacity: enPlus && !actif ? 0 : undefined,
       transitionDelay: enPlus && actif ? `${300 + rang * PAS_REFLEXION}ms` : undefined,
     };
+  };
+
+  const arcTournant = ({ id, anneau, niveau, d }: Arc, cycle: ReglageCycle | null) => {
+    const creux = niveau.startsWith("creux");
+    // Anneau de réflexion : sort du fond (opacité, léger grossissement), chacun à son tour ;
+    // anneau d'origine : s'écarte. Au retour, tout rentre ensemble.
+    const rouge = alerte && ANNEAUX_ALERTE.has(anneau);
     return (
-      <g key={id} className={p("ecart")} style={ecart}>
-        <g
-          data-arc={id}
-          className={p("rot")}
-          style={{
-            animationDuration: `${tour / vitesse}s`,
-            animationDirection: sens < 0 ? "reverse" : "normal",
-            animationPlayState: enPause ? "paused" : "running",
-          }}
-        >
+      <g key={id} className={p("ecart")} style={ecartDe(anneau)}>
+        <g data-arc={id} className={p("rot")} style={rotation(anneau)}>
           <path
             d={d}
             className={cycle ? undefined : p("teinte")}
@@ -376,7 +413,7 @@ export default function Hologramme({
     >
       <style>{css}</style>
       <defs>
-        {Object.entries(FILTRES).map(([nom, def]) => <Filtre key={nom} id={p(nom)} def={def} />)}
+        {!simple && Object.entries(FILTRES).map(([nom, def]) => <Filtre key={nom} id={p(nom)} def={def} />)}
         {avecCycles &&
           ARCS.filter(([id]) => CYCLES[id]).map(([id, , niveau]) => (
             <Filtre key={id} id={p(`f-${id}`)} def={FILTRES[niveau]} cycle={reglageCycle(CYCLES[id])} />
@@ -387,6 +424,15 @@ export default function Hologramme({
         const fixes = arcs.filter((a) => !(avecCycles && CYCLES[a.id]));
         const mobiles = arcs.filter((a) => avecCycles && CYCLES[a.id]);
         const entree = intro ? { className: p("calque"), style: { animationDelay: `${i * 180}ms` } } : {};
+        if (simple) {
+          // Ombres du calque sous tous ses arcs, comme le feMerge des filtres
+          return (
+            <g key={cle} {...entree}>
+              {fixes.map(ombresLegeres)}
+              {fixes.map((a) => arcTournant(a, null))}
+            </g>
+          );
+        }
         return (
           <g key={cle} {...entree}>
             {fixes.length > 0 && <g filter={`url(#${p(fixes[0].niveau)})`}>{fixes.map((a) => arcTournant(a, null))}</g>}

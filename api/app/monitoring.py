@@ -22,6 +22,7 @@ import httpx
 import psycopg
 
 from app.config import Settings
+from app.voice import VOICE_HEALTH
 
 STARTED = time.time()
 PROBE_TIMEOUT_S = 3.0
@@ -138,11 +139,14 @@ async def _ollama(client: httpx.AsyncClient, settings: Settings) -> dict[str, An
 async def _voice(client: httpx.AsyncClient, settings: Settings) -> dict[str, Any] | None:
     if not settings.voice_base_url:
         return None  # mode vocal désactivé
+    # failures : dernières vraies transcriptions ou lectures en échec (le /health ne voit pas
+    # un Whisper qui ne peut plus se charger sur le GPU)
+    failures = VOICE_HEALTH.snapshot()
     try:
         response = await client.get(f"{_root(settings.voice_base_url)}/health")
-        return {"ok": response.status_code == 200}
+        return {"ok": response.status_code == 200, "failures": failures}
     except httpx.HTTPError as exc:
-        return {"ok": False, "error": str(exc) or type(exc).__name__}
+        return {"ok": False, "error": str(exc) or type(exc).__name__, "failures": failures}
 
 
 async def _database(conn: psycopg.AsyncConnection) -> dict[str, Any]:
@@ -156,6 +160,13 @@ async def _database(conn: psycopg.AsyncConnection) -> dict[str, Any]:
         "latency_ms": round((time.perf_counter() - begin) * 1000, 1),
         "documents": documents,
     }
+
+
+def _ago(iso: str) -> str:
+    seconds = max(0, (datetime.now(UTC) - datetime.fromisoformat(iso)).total_seconds())
+    if seconds < 3600:
+        return f"{max(1, round(seconds / 60))} min"
+    return f"{round(seconds / 3600)} h"
 
 
 def alerts_for(snapshot: dict[str, Any]) -> list[dict[str, str]]:
@@ -188,6 +199,15 @@ def alerts_for(snapshot: dict[str, Any]) -> list[dict[str, str]]:
     voice = snapshot["voice"]
     if voice is not None and not voice["ok"]:
         add("warning", "Serveur de voix injoignable : mode vocal indisponible")
+    for failure in (voice or {}).get("failures") or []:
+        what = "La transcription" if failure["operation"] == "transcription" else "La lecture"
+        add(
+            "critical" if failure["operation"] == "transcription" else "warning",
+            f"{what} du mode vocal échoue (dernier essai il y a {_ago(failure['at'])}) : "
+            f"{failure['error']}. "
+            "Si le journal du conteneur voice parle de CUDA (GPU inaccessible dans WSL) : "
+            "wsl --shutdown, puis relancer la tâche wsl-keepalive",
+        )
     host = snapshot["host"]
     if host and host.get("memory_total_mb"):
         if host["memory_available_mb"] / host["memory_total_mb"] < 0.08:

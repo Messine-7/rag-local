@@ -638,7 +638,13 @@ export default function Dashboard({ onUnauthorized }: { onUnauthorized: () => vo
               <div className="dash-row">
                 <span>Voix</span>
                 {system.voice ? (
-                  <Status ok={system.voice.ok}>{system.voice.ok ? "en marche" : "injoignable"}</Status>
+                  <Status ok={system.voice.ok && !system.voice.failures?.length}>
+                    {!system.voice.ok
+                      ? "injoignable"
+                      : system.voice.failures?.length
+                        ? `${system.voice.failures.map((f) => f.operation).join(" et ")} en échec`
+                        : "en marche"}
+                  </Status>
                 ) : (
                   <span className="muted">désactivée</span>
                 )}

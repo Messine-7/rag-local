@@ -163,7 +163,8 @@ export interface SystemSnapshot {
     error?: string;
     models: { name: string; size_mb: number; gpu_pct: number | null; context: number | null }[];
   };
-  voice: { ok: boolean; error?: string } | null;
+  // failures : dernières transcriptions ou lectures en échec (le /health ne les voit pas)
+  voice: { ok: boolean; error?: string; failures?: { at: string; operation: string; error: string }[] } | null;
   database: { ok: boolean; latency_ms: number; documents: Record<string, number> };
   backup?: BackupStatus;
   queue: {
