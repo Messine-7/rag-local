@@ -169,10 +169,14 @@ def build_sql_messages(
     history: list[Message],
     failures: list[tuple[str, str]],
     semantic: str = "",
+    chart_hint: str = "",
 ) -> list[dict[str, str]]:
     """Prompt de génération ; failures : requêtes déjà essayées et leur erreur ; semantic :
-    couche sémantique (app.semantic.semantic_text), à suivre en priorité."""
+    couche sémantique (app.semantic.semantic_text), à suivre en priorité ; chart_hint : forme
+    du résultat pour le graphique demandé (app.charts.sql_hint)."""
     system = f"{SQL_PROMPT}\n\nSchéma :\n\n{schema}"
+    if chart_hint:
+        system += f"\n\nGraphique : {chart_hint}"
     if semantic:
         system += (
             "\n\nCouche sémantique de l'entreprise (à appliquer en priorité : un mot de la "
@@ -278,8 +282,10 @@ def build_answer_messages(
     truncated: bool,
     prompt_rows: int,
     history: list[Message],
+    chart_hint: str = "",
 ) -> list[dict[str, str]]:
-    """Prompt de la réponse : la requête et son résultat (prompt_rows lignes au plus)."""
+    """Prompt de la réponse : la requête et son résultat (prompt_rows lignes au plus) ;
+    chart_hint : règle sur le graphique affiché sous la réponse (app.charts.answer_hint)."""
     shown = rows[:prompt_rows]
     table = "| " + " | ".join(_cell(c) for c in columns) + " |\n"
     table += "|" + "---|" * len(columns) + "\n"
@@ -287,9 +293,9 @@ def build_answer_messages(
     note = ""
     if truncated or len(rows) > len(shown):
         note = f"\n(Résultat tronqué : seules les {len(shown)} premières lignes sont montrées.)"
+    rules = f"{ANSWER_PROMPT}\n{chart_hint}" if chart_hint else ANSWER_PROMPT
     content = (
-        f"{ANSWER_PROMPT}\n\nRequête SQL :\n{query}\n\n"
-        f"Résultat ({len(rows)} ligne(s)) :\n{table}{note}"
+        f"{rules}\n\nRequête SQL :\n{query}\n\nRésultat ({len(rows)} ligne(s)) :\n{table}{note}"
     )
     messages = [{"role": "system", "content": content}]
     messages += [{"role": m.role, "content": m.content} for m in history]

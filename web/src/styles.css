@@ -2172,3 +2172,84 @@ button.small {
     transition: none !important;
   }
 }
+
+/* Graphique d'une réponse de la base métier (SqlChart.tsx) */
+.sql-chart {
+  margin: 14px 0 4px;
+  padding: 14px 16px 10px;
+  border-radius: var(--radius-m);
+  background: var(--scene);
+  box-shadow: var(--creux-1);
+}
+
+.sql-chart figcaption {
+  font-size: 13px;
+  color: var(--texte-2);
+  margin-bottom: 8px;
+}
+
+.sql-chart > .muted.small {
+  margin: 6px 0 0;
+}
+
+.sql-pie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px 28px;
+}
+
+.sql-pie svg {
+  flex: none;
+  display: block;
+}
+
+.sql-pie svg path:focus {
+  outline: none;
+}
+
+.sql-pie-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 6px 10px;
+  align-items: center;
+  font-size: 13.5px;
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 380px;
+}
+
+.sql-pie-legend li {
+  display: contents;
+}
+
+.sql-pie-legend li.on .sql-pie-name {
+  color: var(--encre);
+  font-weight: 600;
+}
+
+.sql-pie-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--texte-2);
+}
+
+.sql-pie-legend .muted {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.sql-pie-legend strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.sql-bar-label {
+  font-size: 12.5px;
+  fill: var(--encre);
+}

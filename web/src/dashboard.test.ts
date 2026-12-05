@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fillSeries, niceTicks } from "./Dashboard";
+import { niceTicks } from "./chartKit";
+import { fillSeries } from "./Dashboard";
 import type { QuestionsReport } from "./types";
 
 const report = (series: QuestionsReport["series"], since: string) =>

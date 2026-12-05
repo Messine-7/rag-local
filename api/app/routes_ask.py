@@ -60,6 +60,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import Auditor, client_address
 from app.auth import Caller, CallerDB, CurrentCaller, caller_connection
+from app.charts import answer_hint, build_chart, chart_request, sql_hint
 from app.config import Settings, get_settings
 from app.conversations import (
     NO_PASSAGE_ANSWER,
@@ -180,6 +181,8 @@ class SqlResult(BaseModel):
     tables: list[str] = []  # tables lues, accordées au rôle jetable
     attempts: int
     error: str | None = None  # requête refusée ou en échec
+    # Graphique demandé dans la question (app.charts.build_chart), dessiné sous la réponse
+    chart: dict[str, Any] | None = None
 
 
 class RouteOut(BaseModel):
@@ -712,6 +715,8 @@ async def _plan_sql(
                 schema = await schema_text(metier, tables, layer.descriptions)
                 semantic = semantic_text(layer, tables)
 
+            chart_kind = chart_request(question)
+            chart_sql = sql_hint(chart_kind) if chart_kind else ""
             usage = Usage(0, 0)
             failures: list[tuple[str, str]] = []
             flagged: Flag | None = None  # requête interdite écrite par le modèle (la première)
@@ -740,7 +745,9 @@ async def _plan_sql(
                 try:
                     with step("sql_generate"):
                         generation = await llm.chat(
-                            build_sql_messages(question, schema, history, failures, semantic),
+                            build_sql_messages(
+                                question, schema, history, failures, semantic, chart_sql
+                            ),
                             model=model,
                             max_tokens=settings.sql_max_tokens,
                             temperature=0.0,
@@ -804,6 +811,8 @@ async def _plan_sql(
                 sql |= {"columns": result.columns, "rows": rows, "truncated": result.truncated}
                 if not rows:
                     return finish(fixed_answer=EMPTY_ANSWER, sql=sql)
+                if chart_kind:
+                    sql["chart"] = build_chart(chart_kind, result.columns, rows)
                 messages = build_answer_messages(
                     question,
                     valid.sql,
@@ -812,6 +821,7 @@ async def _plan_sql(
                     truncated=result.truncated,
                     prompt_rows=settings.sql_prompt_rows,
                     history=history,
+                    chart_hint=answer_hint(sql["chart"]) if chart_kind else "",
                 )
                 return finish(messages=messages, sql=sql)
     except MetierUnavailable as exc:

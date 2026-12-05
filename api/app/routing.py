@@ -39,6 +39,8 @@ comptes, des listes, des classements, des montants calculés à partir de ses ta
 
 Choisis base si la question porte sur les données de ces tables ; documents sinon (contenu \
 d'un document, explication, procédure, chiffre écrit dans un rapport).
+Une demande de graphique (camembert, courbe, barres) sur les données de ces tables va vers \
+base : le graphique est calculé à partir du résultat de la requête.
 Dans une conversation, une question de suivi (« Et pour 2024 ? ») garde en général la source \
 de la question précédente.
 

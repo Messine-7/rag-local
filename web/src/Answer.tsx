@@ -2,6 +2,7 @@ import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import Hologramme from "./Hologramme";
+import SqlChart from "./SqlChart";
 import type { ChatMessage, Citation, SqlResult } from "./types";
 
 /** « [2] » ou « [1, 3] » dans la réponse → liens vers les sources, rendus en pastilles. */
@@ -81,6 +82,7 @@ export default function Answer({ message }: { message: ChatMessage }) {
         </div>
       )}
       {error && <p className="error">{error}</p>}
+      {sql?.chart && (content || !pending) && <SqlChart chart={sql.chart} />}
       {sql && <SqlBlock sql={sql} />}
       {citations && citations.length > 0 && (
         <Sources citations={citations} active={active} onSelect={setActive} />

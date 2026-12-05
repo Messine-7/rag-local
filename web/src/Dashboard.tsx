@@ -6,8 +6,9 @@
 // État du système : relu toutes les 5 s ; les courbes « en direct » gardent les 5 dernières
 // minutes dans le navigateur. Bilan des questions : relu toutes les 30 s.
 
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, getQuestionsReport, getSystem } from "./api";
+import { Legend, type Tip, Tooltip, niceTicks, useWidth } from "./chartKit";
 import Hologramme from "./Hologramme";
 import type { Alert, QuestionsReport, SeriesPoint, SystemSnapshot } from "./types";
 
@@ -110,31 +111,9 @@ export function fillSeries(report: QuestionsReport, now = Date.now()): (SeriesPo
   return out;
 }
 
-/** Graduations « rondes » de 0 à max (au moins max). */
-export function niceTicks(max: number, count = 4): number[] {
-  if (max <= 0) return [0, 1];
-  const raw = max / count;
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
-  const ticks = [];
-  for (let v = 0; v < max + step * 0.999; v += step) ticks.push(Math.round(v * 1000) / 1000);
-  return ticks;
-}
-
 // --- Petits composants --------------------------------------------------------------------
 
-function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
-  const ref = useRef<T>(null);
-  const [width, setWidth] = useState(600);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width];
-}
+// --- Petits composants --------------------------------------------------------------------
 
 const STATUS_ICON: Record<Alert["level"], string> = { critical: "⛔", warning: "⚠", info: "ℹ" };
 const STATUS_LABEL: Record<Alert["level"], string> = {
@@ -238,42 +217,6 @@ function Sparkline({ values, label }: { values: (number | null)[]; label: string
           </>
         )}
       </svg>
-    </div>
-  );
-}
-
-interface Tip {
-  x: number;
-  y: number;
-  title: string;
-  rows: { color: string; label: string; value: string }[];
-}
-
-function Tooltip({ tip }: { tip: Tip | null }) {
-  if (!tip) return null;
-  return (
-    <div className="dash-tip" style={{ left: tip.x, top: tip.y }} role="status">
-      <div className="dash-tip-title">{tip.title}</div>
-      {tip.rows.map((r) => (
-        <div key={r.label} className="dash-tip-row">
-          <span className="dash-tip-key" style={{ background: r.color }} aria-hidden />
-          <strong>{r.value}</strong>
-          <span>{r.label}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function Legend({ items, line }: { items: { color: string; label: string }[]; line?: boolean }) {
-  return (
-    <div className="dash-legend">
-      {items.map((i) => (
-        <span key={i.label}>
-          <span className={line ? "dash-legend-line" : "dash-legend-box"} style={{ background: i.color }} aria-hidden />
-          {i.label}
-        </span>
-      ))}
     </div>
   );
 }

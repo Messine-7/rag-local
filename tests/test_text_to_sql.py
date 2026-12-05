@@ -117,7 +117,9 @@ def test_question_answered_from_an_allowed_table(anon_client, world, fake_llm, s
         "tables": ["produit"],
         "attempts": 1,
         "error": None,
+        "chart": None,  # pas de graphique demandé
     }
+    assert "Graphique" not in fake_llm.generations[0][0]["content"]
     assert body["prompt_tokens"] == 400 and body["completion_tokens"] == 26
     # Le LLM n'a vu que le schéma des tables autorisées
     schema = fake_llm.generations[0][0]["content"]

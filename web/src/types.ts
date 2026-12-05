@@ -25,6 +25,17 @@ export interface SqlResult {
   tables: string[];
   attempts: number;
   error: string | null;
+  chart?: SqlChart | null; // graphique demandé dans la question (api/app/charts.py)
+}
+
+/** Graphique calculé par le serveur à partir des lignes du résultat ; error : impossible. */
+export interface SqlChart {
+  kind: "pie" | "line" | "bar";
+  label?: string; // colonne des étiquettes
+  labels?: string[];
+  series?: { name: string; values: (number | null)[] }[];
+  note?: string | null;
+  error?: string;
 }
 
 export interface Route {

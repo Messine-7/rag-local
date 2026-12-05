@@ -494,6 +494,34 @@ La réponse (et l'évènement SSE `meta`) contient `sql` : requête exécutée, 
 clair : c'est Postgres qui applique les droits, même pour une requête que sqlglot
 comprendrait mal (`query_to_xml('SELECT * FROM salaire', …)` est refusé par Postgres).
 
+### Graphiques
+
+Une question qui demande un graphique reçoit, sous la réponse, un **camembert**, une
+**courbe** ou des **barres** ([app/charts.py](api/app/charts.py),
+[SqlChart.tsx](web/src/SqlChart.tsx)) :
+
+| Dans la question | Graphique |
+|---|---|
+| camembert, pie chart, graphique circulaire / en secteurs | camembert |
+| courbe, line chart | courbe |
+| histogramme, bar chart, en barres | barres |
+| graphique, diagramme, visualise, trace-moi… | courbe si les étiquettes sont des périodes (année, mois, dates), barres sinon |
+
+- Le type est reconnu dans la question (sans appel au modèle) ; le modèle reçoit une
+  consigne sur la forme du résultat : colonne d'étiquettes puis une à trois colonnes de
+  nombres, périodes triées pour une courbe.
+- **Le graphique est calculé par l'API à partir des lignes du résultat**, jamais par le
+  modèle : il ne peut pas montrer un chiffre absent de la requête. Camembert : une série,
+  valeurs positives, au-delà de 6 parts les plus petites sont regroupées dans « Autres » ;
+  barres : 30 premières lignes ; courbe : au moins 2 points, remis dans l'ordre
+  chronologique.
+- Il est rangé dans `sql.chart` (`kind`, `label`, `labels`, `series`, `note`), avec la
+  conversation : il réapparaît quand on la rouvre. Résultat qui ne s'y prête pas →
+  `sql.chart.error`, dit dans la réponse.
+- La réponse du modèle sait qu'un graphique est affiché : elle le commente sans le
+  dessiner. Le tableau du résultat reste sous « Requête SQL ».
+- En mode auto, une demande de graphique sur les données des tables va vers la base.
+
 ### Mode auto : documents ou base (`mode: "auto"`)
 
 Le modèle choisit la source ([app/routing.py](api/app/routing.py)) : un appel court
