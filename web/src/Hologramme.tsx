@@ -7,6 +7,9 @@
  * - Matière unique `scene`, volume par les ombres (relief-1/2/3, creux-1/2), lumière haut-gauche.
  * - Les ombres restent fixes : le filtre est posé sur un <g> immobile, la rotation sur le <g> qu'il contient.
  * - Si l'utilisateur préfère réduire les animations : tout reste affiché et immobile.
+ * - `reflexion` (le RAG réfléchit) : six anneaux de plus sortent du fond, un par un, et les
+ *   anneaux s'écartent (extérieurs vers le bord, intérieurs vers le centre) ; tout revient
+ *   en place après.
  */
 import { type CSSProperties, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -70,6 +73,14 @@ const ANNEAUX: Record<string, { sens: 1 | -1; tour: number }> = {
   A: { sens: -1, tour: 40 }, B: { sens: 1, tour: 52 }, C: { sens: -1, tour: 30 }, D: { sens: 1, tour: 36 },
   E: { sens: -1, tour: 24 }, F: { sens: 1, tour: 20 }, G: { sens: -1, tour: 16 }, K: { sens: 1, tour: 12 },
   Y: { sens: -1, tour: 46 }, Z: { sens: -1, tour: 26 }, W: { sens: 1, tour: 32 },
+  // anneaux de la réflexion
+  R: { sens: 1, tour: 60 }, S: { sens: -1, tour: 28 }, T: { sens: 1, tour: 22 },
+  U: { sens: -1, tour: 18 }, V: { sens: 1, tour: 10 }, Q: { sens: -1, tour: 34 },
+};
+
+/** Réflexion : écartement des anneaux (échelle autour du centre). Absent : 1. */
+const ECART: Record<string, number> = {
+  A: 1.07, B: 1.07, Y: 1.07, W: 1.07, C: 1.02, D: 1.02, Z: 1.02, E: 0.95, F: 0.9, G: 0.9, K: 0.82,
 };
 
 // [id, anneau, niveau, rayon d'ancrage, ancrage, points [angle°, épaisseur px]]
@@ -99,6 +110,26 @@ const ARCS: [string, string, Niveau, number, Ancrage, (Point | Point[])[]][] = [
   ["W1", "W", "relief-2", 400, "ext", [[330, 140], S(350, 140, 80), [376, 80]]],
   ["Z1", "Z", "relief-3", 330, "ext", [[194, 60], S(215, 60, 120), [245, 120]]],
 ];
+
+/** Anneaux de la réflexion, dans l'ordre où ils sortent du fond (rayons déjà écartés). */
+const ARCS_REFLEXION: typeof ARCS = [
+  ["R1", "R", "relief-1", 472, "ext", [[20, 6], S(60, 6, 10), [140, 10]]],
+  ["R2", "R", "relief-1", 472, "ext", [[200, 10], S(240, 10, 4), [320, 4]]],
+  ["T1", "T", "relief-2", 282, "centre", [[-30, 8], S(20, 8, 18, 85, 282), [80, 18]]],
+  ["T2", "T", "relief-2", 282, "centre", [[160, 12], S(200, 12, 6), [250, 6]]],
+  ["U1", "U", "creux-1", 206, "centre", [[30, 10], [110, 10]]],
+  ["U2", "U", "creux-1", 206, "centre", [[210, 6], S(250, 6, 12), [300, 12]]],
+  ["S1", "S", "creux-2", 362, "centre", [[100, 10], S(140, 10, 20), [190, 20]]],
+  ["S2", "S", "creux-2", 362, "centre", [[280, 14], [340, 14]]],
+  ["V1", "V", "relief-2", 26, "int", [[0, 10], [160, 10]]],
+  ["V2", "V", "relief-2", 26, "int", [[200, 10], S(260, 10, 20), [330, 20]]],
+  ["Q1", "Q", "relief-3", 336, "ext", [[20, 34], S(44, 34, 16), [70, 16]]],
+];
+const RANG_REFLEXION = Object.fromEntries(
+  [...new Set(ARCS_REFLEXION.map(([, anneau]) => anneau))].map((anneau, i) => [anneau, i]),
+);
+const DUREE_ECART = 1400; // ms : écartement et sortie d'un anneau
+const PAS_REFLEXION = 160; // ms entre deux anneaux qui sortent
 
 /** Calques du fond vers l'avant : un niveau = tous ses arcs ; un id = un bloc seul */
 const PROFONDEUR = ["creux-2", "Y1", "creux-1", "W1", "relief-1", "relief-2", "Z1", "relief-3"];
@@ -204,6 +235,7 @@ export default function Hologramme({
   cycles = true, // certains arcs sortent du fond puis y rentrent en boucle (voir CYCLES)
   fond = true, // dessine la scène #FAF9F8 derrière
   carre = false, // cadre carré serré autour des anneaux, au lieu du 1080 × 1350 LinkedIn
+  reflexion, // true : anneaux en plus et écartés ; absent : les anneaux de réflexion ne sont pas dessinés
   titre, // texte pour les lecteurs d'écran ; sans titre, l'image est décorative
   className,
   style,
@@ -214,6 +246,7 @@ export default function Hologramme({
   cycles?: boolean;
   fond?: boolean;
   carre?: boolean;
+  reflexion?: boolean;
   titre?: string;
   className?: string;
   style?: CSSProperties;
@@ -234,6 +267,15 @@ export default function Hologramme({
   }, []);
   const avecCycles = cycles && !reduit;
 
+  // Réflexion appliquée une image plus tard : la transition joue aussi quand l'hologramme
+  // apparaît déjà en réflexion (chat écrit)
+  const [actif, setActif] = useState(false);
+  useEffect(() => {
+    const image = requestAnimationFrame(() => setActif(!!reflexion));
+    return () => cancelAnimationFrame(image);
+  }, [reflexion]);
+  const avecReflexion = reflexion !== undefined;
+
   // Les extrusions (SMIL) suivent la pause
   useEffect(() => {
     const svg = svgRef.current;
@@ -243,12 +285,13 @@ export default function Hologramme({
   }, [enPause]);
 
   const calques = useMemo(() => {
-    const avecChemin: Arc[] = ARCS.map(([id, anneau, niveau, r, ancrage, pts]) => ({ id, anneau, niveau, d: cheminArc(r, ancrage, pts) }));
+    const tous = avecReflexion ? [...ARCS, ...ARCS_REFLEXION] : ARCS;
+    const avecChemin: Arc[] = tous.map(([id, anneau, niveau, r, ancrage, pts]) => ({ id, anneau, niveau, d: cheminArc(r, ancrage, pts) }));
     return PROFONDEUR.map((cle) => ({
       cle,
       arcs: estNiveau(cle) ? avecChemin.filter((a) => a.niveau === cle && !BLOCS.has(a.id)) : avecChemin.filter((a) => a.id === cle),
     }));
-  }, []);
+  }, [avecReflexion]);
 
   const reglageCycle = (c: Cycle): ReglageCycle => {
     const kt = [0, MONTEE, MONTEE + c.visible, MONTEE + c.visible + DESCENTE, c.periode].map((t) => (t / c.periode).toFixed(4));
@@ -261,31 +304,44 @@ export default function Hologramme({
     .${p("rot")} { transform-box: view-box; transform-origin: ${CX}px ${CY}px; animation-name: ${p("tour")};
       animation-timing-function: linear; animation-iteration-count: infinite; will-change: transform; }
     .${p("calque")} { animation: ${p("entree")} 900ms ${COURBE_MATIERE} both; }
+    .${p("ecart")} { transform-box: view-box; transform-origin: ${CX}px ${CY}px;
+      transition: transform ${DUREE_ECART}ms ${COURBE_MATIERE}, opacity ${DUREE_ECART}ms ${COURBE_MATIERE}; }
     @media (prefers-reduced-motion: reduce) { .${p("rot")}, .${p("calque")} { animation: none; } }
   `;
 
   const arcTournant = ({ id, anneau, niveau, d }: Arc, cycle: ReglageCycle | null) => {
     const { sens, tour } = ANNEAUX[anneau];
     const creux = niveau.startsWith("creux");
+    // Anneau de réflexion : sort du fond (opacité, léger grossissement), chacun à son tour ;
+    // anneau d'origine : s'écarte. Au retour, tout rentre ensemble.
+    const rang = RANG_REFLEXION[anneau];
+    const enPlus = rang !== undefined;
+    const echelle = enPlus ? (actif ? 1 : 0.9) : actif ? (ECART[anneau] ?? 1) : 1;
+    const ecart: CSSProperties = {
+      transform: echelle === 1 ? undefined : `scale(${echelle})`,
+      opacity: enPlus && !actif ? 0 : undefined,
+      transitionDelay: enPlus && actif ? `${300 + rang * PAS_REFLEXION}ms` : undefined,
+    };
     return (
-      <g
-        key={id}
-        data-arc={id}
-        className={p("rot")}
-        style={{
-          animationDuration: `${tour / vitesse}s`,
-          animationDirection: sens < 0 ? "reverse" : "normal",
-          animationPlayState: enPause ? "paused" : "running",
-        }}
-      >
-        <path d={d} fill={creux && !cycle ? COULEUR.creux : COULEUR.scene} opacity={cycle ? 0 : undefined}>
-          {/* à plat, l'arc se fond dans le fond sans masquer les anneaux qu'il recouvre */}
-          {cycle && <animate attributeName="opacity" values="0;1;1;0;0" {...cycle} />}
-          {/* un creux prend sa teinte en se creusant */}
-          {creux && cycle && (
-            <animate attributeName="fill" values={[COULEUR.scene, COULEUR.creux, COULEUR.creux, COULEUR.scene, COULEUR.scene].join(";")} {...cycle} />
-          )}
-        </path>
+      <g key={id} className={p("ecart")} style={ecart}>
+        <g
+          data-arc={id}
+          className={p("rot")}
+          style={{
+            animationDuration: `${tour / vitesse}s`,
+            animationDirection: sens < 0 ? "reverse" : "normal",
+            animationPlayState: enPause ? "paused" : "running",
+          }}
+        >
+          <path d={d} fill={creux && !cycle ? COULEUR.creux : COULEUR.scene} opacity={cycle ? 0 : undefined}>
+            {/* à plat, l'arc se fond dans le fond sans masquer les anneaux qu'il recouvre */}
+            {cycle && <animate attributeName="opacity" values="0;1;1;0;0" {...cycle} />}
+            {/* un creux prend sa teinte en se creusant */}
+            {creux && cycle && (
+              <animate attributeName="fill" values={[COULEUR.scene, COULEUR.creux, COULEUR.creux, COULEUR.scene, COULEUR.scene].join(";")} {...cycle} />
+            )}
+          </path>
+        </g>
       </g>
     );
   };

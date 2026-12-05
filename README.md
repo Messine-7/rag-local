@@ -151,14 +151,17 @@ Sélecteur **Chat / Vocal** en haut à droite de l'interface (retenu par navigat
 vocal, la question se pose à l'oral et la réponse est lue à voix haute :
 
 - un clic sur l'hologramme (ou sur « Parler », ou la barre Espace) lance l'écoute ; elle
-  s'arrête seule après un silence d'environ 1,3 s ; un second clic, ou Échap, arrête tout ;
+  s'arrête seule après un silence d'environ 1,3 s (jugé par rapport au bruit de la pièce,
+  mesuré au début de l'écoute), ou au clic suivant (« J'ai fini », Espace), qui envoie la
+  question ; « Annuler » ou Échap l'abandonnent, et plus tard arrêtent tout ;
 - la question est transcrite (`POST /voice/transcribe`), puis posée à `POST /ask` en mode
   auto, avec `voice: true` : la consigne demande quelques phrases courtes, sans tableau ni
   Markdown ([app/voice.py](api/app/voice.py)) ;
 - la réponse est lue phrase par phrase pendant que le modèle écrit la suite
   (`POST /voice/speak` pour chaque phrase) ;
 - l'hologramme, grand et central, suit l'état : au repos, il réagit à la voix pendant
-  l'écoute et la lecture, il respire pendant la transcription et la réflexion ;
+  l'écoute et la lecture, il respire pendant la transcription et la réflexion, avec six
+  anneaux de plus et ses anneaux écartés (comme la petite version du chat écrit) ;
 - les échanges s'empilent en cadres en haut à droite ; « Tout ouvrir » les réunit dans un
   cadre qui flotte devant l'hologramme, un clic sur un cadre n'ouvre que celui-là,
   « Replier » (ou Échap) revient aux cadres. Même conversation qu'en mode chat.

@@ -977,6 +977,11 @@ span.cite {
   text-align: center;
 }
 
+.voice-actions {
+  display: flex;
+  gap: 10px;
+}
+
 .voice-mic {
   display: inline-flex;
   align-items: center;

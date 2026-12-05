@@ -24,7 +24,7 @@ export default function Answer({ message }: { message: ChatMessage }) {
     <article className="answer" aria-busy={pending}>
       {pending && !content && (
         <div className="reflexion">
-          <Hologramme carre fond={false} className="holo" />
+          <Hologramme carre fond={false} reflexion className="holo" />
           {queue ? (
             <p className="queue">
               En file d'attente : position {queue.position}, environ {Math.ceil(queue.wait_s)} s

@@ -17,7 +17,7 @@ type Phase = "idle" | "listening" | "transcribing" | "thinking" | "speaking";
 
 const STATUS: Record<Phase, string> = {
   idle: "Touchez l'hologramme ou appuyez sur Espace pour parler",
-  listening: "Je vous écoute…",
+  listening: "Je vous écoute… touchez l'hologramme quand vous avez fini",
   transcribing: "Transcription…",
   thinking: "Je réfléchis…",
   speaking: "Réponse…",
@@ -52,12 +52,15 @@ export function preview(text: string): string {
 export default function Voice(props: ConversationProps) {
   const { messages, loadError, ask, stop } = useConversation(props);
   const [phase, setPhase] = useState<Phase>("idle");
+  const phaseRef = useRef<Phase>("idle");
+  phaseRef.current = phase;
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<"all" | string | null>(null); // tous, un échange, aucun
   const holo = useRef<HTMLDivElement>(null);
   // Échange en cours ; conversationId : celle où il a commencé (null : il va la créer)
   const run = useRef<{
     controller: AbortController;
+    done: AbortController; // fin de la question demandée (clic pendant l'écoute)
     speaker: Speaker;
     conversationId: number | null;
   } | null>(null);
@@ -92,19 +95,28 @@ export default function Voice(props: ConversationProps) {
   }, [props.conversationId, cancel]);
 
   const start = async () => {
-    if (run.current) return cancel(); // deuxième clic : arrêter
+    if (run.current) {
+      // Clic pendant l'écoute : la question est finie, on l'envoie ; plus tard : on arrête
+      if (phaseRef.current === "listening") return run.current.done.abort();
+      return cancel();
+    }
     setError(null);
     const controller = new AbortController();
+    const done = new AbortController();
     let ended: (error: string | null) => void = () => undefined;
     const spoken = new Promise<string | null>((resolve) => (ended = resolve));
     // Créé pendant le clic : le navigateur n'autorise le son qu'après un geste
     const speaker = new Speaker(setLevel, (e) => ended(e));
-    const current = { controller, speaker, conversationId: props.conversationId };
+    const current = { controller, done, speaker, conversationId: props.conversationId };
     run.current = current;
     const live = () => run.current === current;
     setPhase("listening");
     try {
-      const audio = await recordQuestion({ signal: controller.signal, onLevel: setLevel });
+      const audio = await recordQuestion({
+        signal: controller.signal,
+        done: done.signal,
+        onLevel: setLevel,
+      });
       if (!live()) return;
       if (!audio) {
         setError("Je n'ai rien entendu.");
@@ -188,18 +200,34 @@ export default function Voice(props: ConversationProps) {
           className="voice-holo"
           role="button"
           tabIndex={0}
-          aria-label={active ? "Arrêter" : "Parler"}
+          aria-label={phase === "listening" ? "Envoyer" : active ? "Arrêter" : "Parler"}
           onClick={() => void start()}
           onKeyDown={(e) => e.key === "Enter" && void start()}
         >
-          <Hologramme carre fond={false} intro titre="Assistant vocal" />
+          <Hologramme
+            carre
+            fond={false}
+            intro
+            reflexion={phase === "transcribing" || phase === "thinking"}
+            titre="Assistant vocal"
+          />
         </div>
         <p className="voice-status" aria-live="polite">
           {error ?? STATUS[phase]}
         </p>
-        <button className={active ? "voice-mic" : "voice-mic accent"} onClick={() => void start()}>
-          <MicIcon /> {active ? "Arrêter" : "Parler"}
-        </button>
+        <div className="voice-actions">
+          <button
+            className={active && phase !== "listening" ? "voice-mic" : "voice-mic accent"}
+            onClick={() => void start()}
+          >
+            <MicIcon /> {phase === "listening" ? "J'ai fini" : active ? "Arrêter" : "Parler"}
+          </button>
+          {phase === "listening" && (
+            <button className="voice-mic" onClick={cancel}>
+              Annuler
+            </button>
+          )}
+        </div>
         {loadError && <p className="error">{loadError}</p>}
       </div>
 
