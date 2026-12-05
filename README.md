@@ -71,6 +71,11 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `POST /ask/route` | source que le mode auto choisirait (`documents` ou `base`), sans répondre |
 | `GET /conversations` / `GET /conversations/{id}` / `DELETE …` | ses conversations, une conversation avec ses messages, suppression |
 | `/admin/users`, `/admin/collections`, `/admin/groups…`, `/admin/sql/tables` | administration, réservée aux admins (voir « Gouvernance » et « Base métier ») |
+| `PUT /admin/users/{id}/password` | nouveau mot de passe d'un compte (10 caractères au moins) ; ferme ses sessions, ses clés API restent |
+| `DELETE /admin/collections/{id}` | supprime une collection **vide** (409 sinon) et les droits des groupes sur elle |
+| `DELETE /admin/documents/{id}` | supprime un document, ses chunks, ses jobs et son PDF (s'il ne sert à aucun autre document) ; 409 pendant son ingestion |
+| `POST /admin/documents/{id}/retry` | remet dans la file un document en échec |
+| `GET /admin/backups` | dernières sauvegardes : état, tailles, durée, erreur (voir « Sauvegardes ») |
 | `GET /admin/access-log` | journal d'accès, réservé aux admins (voir « Journal d'accès ») |
 | `GET /admin/stats` | file d'attente en ce moment, durée de chaque étape des dernières questions (voir « Durée des étapes ») |
 | `GET /admin/monitoring/system` | supervision : GPU, processeur, mémoire, modèles chargés (GPU ou processeur), services, alertes (voir « Supervision ») |
@@ -219,6 +224,74 @@ Chacun ne voit que ses conversations, admins compris (RLS).
 curl -N -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"question": "Quel est le ROI ?", "model": "gemma4:12b"}' https://<machine-hôte>/ask
 ```
+
+## Administration
+
+Page **Administration** de l'interface (clic sur son prénom en bas du volet, admins seulement,
+[Administration.tsx](web/src/Administration.tsx)), quatre onglets :
+
+- **Documents** : tous les documents (filtre par collection, état, nom), avec leur état
+  d'ingestion, l'erreur d'un échec, pages, passages, taille, auteur ; relancer un document en
+  échec, supprimer un document (chunks et PDF avec lui) ; importer des PDF ; créer une
+  collection, supprimer une collection vide ;
+- **Comptes** : créer un compte (sans mot de passe : clé API seulement), changer un mot de
+  passe (ferme les sessions), donner ou retirer les droits d'admin, désactiver ou réactiver ;
+  pas sur son propre compte, pour ne jamais se retrouver sans admin ;
+- **Groupes et droits** : créer ou supprimer un groupe, ajouter ou retirer des membres, donner
+  un droit de lecture ou d'écriture sur une collection, ouvrir des tables de la base métier ;
+- **Sauvegardes** : dernière sauvegarde réussie, historique, erreurs.
+
+Tout passe par les routes `/admin` (tableau ci-dessus), refusées aux non-admins par l'API et par
+Postgres, et chaque modification va au journal d'accès. La ligne de commande `app.admin` reste
+utile pour le premier compte et les clés API (« Connexion »).
+
+## Sauvegardes
+
+[deploy/backup.sh](deploy/backup.sh), chaque nuit à 00:30 par un timer systemd (installé une
+fois : `bash deploy/install-backup-timer.sh` ; une sauvegarde manquée, PC éteint, est faite au
+redémarrage). Dans `BACKUP_DIR` (`.env` ; par défaut `D:\RAG-local-sauvegardes`, un autre
+disque que celui de WSL et des volumes Docker) :
+
+| Fichier | Contenu |
+|---|---|
+| `db/AAAAMMJJ-HHMM-rag.dump` | base du RAG : comptes, droits, documents, chunks et vecteurs, conversations, journal d'accès, mesures, couche sémantique (`pg_dump -Fc`) |
+| `db/AAAAMMJJ-HHMM-metier.dump` | base métier |
+| `db/AAAAMMJJ-HHMM-roles.sql` | rôles Postgres (`pg_dumpall --roles-only`) |
+| `uploads/<sha256>.pdf` | PDF d'origine, copiés une fois (le nom est l'empreinte du contenu), jamais effacés |
+
+Chaque dump est relu (`pg_restore --list`) avant d'être gardé ; les dumps ont 14 jours de
+rétention (`BACKUP_KEEP_DAYS`), plus celui du 1er de chaque mois pendant un an. Chaque passage
+est noté dans `backup_runs` ([015_admin_backups.sql](api/app/migrations/015_admin_backups.sql)) :
+la supervision alerte si la dernière sauvegarde réussie a plus de 36 h
+(`BACKUP_MAX_AGE_HOURS`) ou si la dernière a échoué. Journal : `deploy/backup.log`.
+
+```bash
+bash deploy/install-backup-timer.sh          # une fois (sudo)
+sudo systemctl start rag-local-backup        # une sauvegarde tout de suite
+bash deploy/restore-check.sh                 # la dernière se restaure-t-elle ? (Postgres jetable)
+```
+
+`restore-check.sh` restaure la sauvegarde dans un Postgres jetable, compare le nombre de lignes
+des tables principales avec la base en service et vérifie que chaque document a son PDF ; le
+RAG en service n'est pas touché.
+
+**Restaurer pour de vrai** (base perdue ou abîmée), sur le PC fixe :
+
+```bash
+bash deploy/compose.sh stop api worker
+D=/mnt/d/RAG-local-sauvegardes; S=AAAAMMJJ-HHMM          # la sauvegarde choisie
+bash deploy/compose.sh exec -T db psql -U rag -d postgres -c "DROP DATABASE rag WITH (FORCE)" -c "CREATE DATABASE rag"
+bash deploy/compose.sh exec -T db pg_restore -U rag -d rag --no-owner < $D/db/$S-rag.dump
+bash deploy/compose.sh exec -T db psql -U rag -d postgres -c "DROP DATABASE metier WITH (FORCE)" -c "CREATE DATABASE metier"
+bash deploy/compose.sh exec -T db pg_restore -U rag -d metier --no-owner < $D/db/$S-metier.dump
+docker run --rm -v rag-local_uploads:/dst -v $D/uploads:/src:ro alpine sh -c 'cp -n /src/*.pdf /dst/'
+bash deploy/compose.sh up -d api worker                   # l'API repose les mots de passe des rôles
+```
+
+Volume `pgdata` perdu en entier : relancer d'abord `db` (base vide), restaurer les rôles
+(`psql -U rag -d postgres < $D/db/$S-roles.sql`, erreurs « existe déjà » sans effet), puis
+les commandes ci-dessus. Pas de copie hors du PC fixe pour l'instant : un incendie ou un vol
+emporte les deux disques.
 
 ## Gouvernance
 
@@ -776,9 +849,9 @@ exécutant `sql` sur Chinook v1.4.5, sans égalité au bord d'un « top N ». M�
 |---|---|
 | `api/` | code Python de l'image : API FastAPI, worker d'ingestion (`app/worker.py`), migrations SQL |
 | `web/` | interface web (React, TypeScript, Vite), servie par l'API sur `/ui/` ; mode vocal dans `web/src/voice/` et `Voice.tsx` |
-| `client/` | notes pour le client et l'interface (à venir : partie admin) |
+| `client/` | notes pour le client |
 | `tests/` | tests pytest |
-| `deploy/` | déploiement pull sur la machine hôte (`install-timer.sh` l'installe, `compose.sh` pour l'exploitation) |
+| `deploy/` | déploiement pull sur la machine hôte (`install-timer.sh` l'installe, `compose.sh` pour l'exploitation) ; sauvegardes (`backup.sh`, `install-backup-timer.sh`, `restore-check.sh`) |
 | `scripts/` | outils : benchmark du serveur de modèles, évaluation des réponses (`eval_ask.py`), du SQL généré (`eval_sql.py`) et de l'aiguillage (`eval_route.py`) |
 | `eval/` | jeu de questions d'évaluation (modèle versionné, vraies questions et résultats ignorés) |
 | `docs/` | résultats de mesures (`benchmarks/`) |

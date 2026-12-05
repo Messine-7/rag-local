@@ -4,15 +4,20 @@
 
 import { SseParser, type SseEvent } from "./sse";
 import type {
+  AdminCollection,
+  AdminUser,
   AskMode,
+  BackupRun,
   Collection,
   ConversationDetail,
   ConversationSummary,
   DocumentInfo,
+  Group,
   IngestChoice,
   QuestionsReport,
   SemanticEntry,
   SemanticLayer,
+  SqlTable,
   SystemSnapshot,
   User,
 } from "./types";
@@ -125,6 +130,52 @@ export const getSystem = (signal?: AbortSignal) =>
 
 export const getQuestionsReport = (hours: number, signal?: AbortSignal) =>
   request<QuestionsReport>(`/admin/monitoring/questions?hours=${hours}`, { signal });
+
+// --- Administration (phase 8.2) et sauvegardes (phase 8.3), admins ---------------------
+
+const json = (method: string, body?: unknown): RequestInit => ({
+  method,
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+export const listDocuments = () => request<DocumentInfo[]>("/documents");
+export const deleteDocument = (id: number) =>
+  request<void>(`/admin/documents/${id}`, json("DELETE"));
+export const retryDocument = (id: number) =>
+  request<{ id: number; status: string }>(`/admin/documents/${id}/retry`, json("POST"));
+
+export const listUsers = () => request<AdminUser[]>("/admin/users");
+export const createUser = (username: string, password: string | null, is_admin: boolean) =>
+  request<AdminUser>("/admin/users", json("POST", { username, password, is_admin }));
+export const updateUser = (id: number, patch: { is_admin?: boolean; disabled?: boolean }) =>
+  request<AdminUser>(`/admin/users/${id}`, json("PATCH", patch));
+export const setUserPassword = (id: number, password: string) =>
+  request<void>(`/admin/users/${id}/password`, json("PUT", { password }));
+
+export const listAdminCollections = () => request<AdminCollection[]>("/admin/collections");
+export const createCollection = (name: string) =>
+  request<AdminCollection>("/admin/collections", json("POST", { name }));
+export const deleteCollection = (id: number) =>
+  request<void>(`/admin/collections/${id}`, json("DELETE"));
+
+export const listGroups = () => request<Group[]>("/admin/groups");
+export const createGroup = (name: string) => request<Group>("/admin/groups", json("POST", { name }));
+export const deleteGroup = (id: number) => request<void>(`/admin/groups/${id}`, json("DELETE"));
+export const addMember = (group: number, user: number) =>
+  request<Group>(`/admin/groups/${group}/members/${user}`, json("PUT"));
+export const removeMember = (group: number, user: number) =>
+  request<Group>(`/admin/groups/${group}/members/${user}`, json("DELETE"));
+export const grantCollection = (group: number, collection: number, permission: "read" | "write") =>
+  request<Group>(`/admin/groups/${group}/collections/${collection}`, json("PUT", { permission }));
+export const revokeCollection = (group: number, collection: number) =>
+  request<Group>(`/admin/groups/${group}/collections/${collection}`, json("DELETE"));
+export const listSqlTables = () => request<SqlTable[]>("/admin/sql/tables");
+export const grantTable = (group: number, table: string) =>
+  request<Group>(`/admin/groups/${group}/tables/${encodeURIComponent(table)}`, json("PUT"));
+export const revokeTable = (group: number, table: string) =>
+  request<Group>(`/admin/groups/${group}/tables/${encodeURIComponent(table)}`, json("DELETE"));
+
+export const listBackups = () => request<BackupRun[]>("/admin/backups");
 
 // --- Couche sémantique (phase 8.5, admins) -----------------------------------------------
 

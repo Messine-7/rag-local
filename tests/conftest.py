@@ -108,7 +108,7 @@ def anon_client(db_url, tmp_path, monkeypatch) -> Iterator[TestClient]:
         with psycopg.connect(db_url, autocommit=True) as conn:
             conn.execute(
                 "TRUNCATE users, tokens, groups, group_members, collection_grants,"
-                " documents, chunks, jobs RESTART IDENTITY CASCADE"
+                " documents, chunks, jobs, backup_runs RESTART IDENTITY CASCADE"
             )
             conn.execute("DELETE FROM collections WHERE name <> 'défaut'")
         yield c

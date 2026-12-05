@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, listCollections, listConversations, logout, me } from "./api";
+import Administration from "./Administration";
 import Chat from "./Chat";
 import Dashboard from "./Dashboard";
 import ImportPanel from "./ImportPanel";
@@ -13,6 +14,7 @@ const PANEL_KEY = "rag.panel"; // volet ouvert ou masqué, retenu par navigateur
 const MODE_KEY = "rag.mode"; // chat écrit ou mode vocal, retenu par navigateur
 type ViewMode = "chat" | "voice";
 const ADMIN_TITLE: Record<AdminPage, string> = {
+  admin: "Administration",
   monitoring: "Supervision",
   semantic: "Couche sémantique",
 };
@@ -43,6 +45,7 @@ export default function App() {
   const [current, setCurrent] = useState<number | null>(null);
   const [panelOpen, setPanelOpen] = useState(initialPanel);
   const [importing, setImporting] = useState(false);
+  const [imported, setImported] = useState(0); // relit la page d'administration après un import
   const [view, setView] = useState<ViewMode>(initialMode);
   // Page d'administration ouverte depuis le nom (admins), par-dessus le chat
   const [adminPage, setAdminPage] = useState<AdminPage | null>(null);
@@ -167,7 +170,19 @@ export default function App() {
             ))}
           </div>
         </header>
-        {page === "monitoring" ? (
+        {page === "admin" ? (
+          <Administration
+            key={imported}
+            me={user}
+            onImport={() => {
+              // Collections créées entre-temps dans l'administration : relues avant l'import
+              listCollections()
+                .then(setCollections)
+                .finally(() => setImporting(true));
+            }}
+            onUnauthorized={signedOut}
+          />
+        ) : page === "monitoring" ? (
           <Dashboard onUnauthorized={signedOut} />
         ) : page === "semantic" ? (
           <Semantic onUnauthorized={signedOut} />
@@ -187,7 +202,15 @@ export default function App() {
           />
         )}
       </main>
-      {importing && <ImportPanel collections={writable} onClose={() => setImporting(false)} />}
+      {importing && (
+        <ImportPanel
+          collections={writable}
+          onClose={() => {
+            setImporting(false);
+            setImported((n) => n + 1);
+          }}
+        />
+      )}
     </div>
   );
 }

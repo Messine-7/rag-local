@@ -86,6 +86,9 @@ class Settings:
     voice_speed: float = 1.0
     voice_timeout_s: float = 60.0
     voice_max_audio_mb: int = 10  # une question parlée de 30 s en webm/opus : environ 0,5 Mo
+    # Phase 8.3 (sauvegardes) : au-delà de cet âge sans sauvegarde réussie, alerte dans la
+    # supervision. 0 : pas de surveillance (dev, tests) ; docker-compose.yml passe 36.
+    backup_max_age_hours: int = 0
 
 
 INGEST_CHOICES = ("now", "night")
@@ -179,6 +182,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         voice_speed=float(env.get("VOICE_SPEED", "1.0")),
         voice_timeout_s=float(env.get("VOICE_TIMEOUT_S", "60")),
         voice_max_audio_mb=int(env.get("VOICE_MAX_AUDIO_MB", "10")),
+        backup_max_age_hours=max(0, int(env.get("BACKUP_MAX_AGE_HOURS", "0"))),
     )
 
 

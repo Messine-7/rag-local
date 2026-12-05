@@ -714,6 +714,23 @@ export default function Dashboard({ onUnauthorized }: { onUnauthorized: () => vo
                     .join(" · ") || "aucun"}
                 </strong>
               </div>
+              <div className="dash-row">
+                <span>Sauvegarde</span>
+                {system.backup?.last_ok_at ? (
+                  <Status
+                    ok={
+                      system.backup.last?.ok !== false &&
+                      (!system.backup.max_age_hours ||
+                        (system.backup.age_hours ?? 0) <= system.backup.max_age_hours)
+                    }
+                  >
+                    il y a {fmt(system.backup.age_hours, 0)} h
+                    {system.backup.size_bytes ? ` · ${fmt(system.backup.size_bytes / 1048576, 1)} Mo` : ""}
+                  </Status>
+                ) : (
+                  <Status ok={false}>aucune</Status>
+                )}
+              </div>
             </>
           )}
         </Card>

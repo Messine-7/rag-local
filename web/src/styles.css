@@ -1946,6 +1946,224 @@ span.cite {
   }
 }
 
+/* --- Administration (phase 8.2) ------------------------------------------------------- */
+
+.dash-filters .adm-tabs {
+  min-width: min(560px, 100%);
+}
+
+.adm-tabs button {
+  white-space: nowrap;
+}
+
+.adm-section h3,
+.adm-group h3 {
+  margin: 0;
+}
+
+.adm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.adm-group h4 {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--texte-2);
+}
+
+.adm-filters,
+.adm-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.adm-filters input[type="search"] {
+  flex: 1 1 200px;
+}
+
+.adm-filters input,
+.adm-filters select,
+.adm-inline input,
+.adm-inline select,
+.adm-chips select,
+.adm-form input {
+  padding: 7px 12px;
+  font-size: 13.5px;
+}
+
+.adm-inline input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.adm-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.adm-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.adm-form label > span {
+  font-weight: 600;
+  color: var(--texte-2);
+}
+
+.adm-form .adm-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+.adm-check input {
+  box-shadow: none;
+}
+
+.adm-done {
+  margin: 0;
+  color: var(--ok);
+  font-size: 13.5px;
+}
+
+.adm-error {
+  color: var(--erreur);
+}
+
+button.small {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.adm-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.adm-actions button + button {
+  margin-left: 6px;
+}
+
+.adm-file {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.adm-state {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  box-shadow: var(--creux-1);
+  white-space: nowrap;
+}
+
+.adm-state.ready {
+  color: var(--ok);
+}
+
+.adm-state.failed {
+  color: var(--erreur);
+  background: #fbeceb;
+}
+
+.adm-state.pending,
+.adm-state.processing {
+  color: var(--acier);
+}
+
+.adm-off td {
+  color: var(--texte-2);
+}
+
+.adm-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.adm-list-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid #efedec;
+  font-size: 13.5px;
+}
+
+.adm-list-row .muted {
+  margin-left: auto;
+}
+
+.adm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.adm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12.5px;
+  padding: 2px 4px 2px 10px;
+  border-radius: var(--radius-full);
+  box-shadow: var(--creux-1);
+}
+
+.adm-chip:not(:has(button)) {
+  padding-right: 10px;
+}
+
+.adm-chip.strong {
+  color: var(--acier);
+  font-weight: 600;
+}
+
+.adm-chip button.icon {
+  font-size: 14px;
+  padding: 0 4px;
+}
+
+.adm-chips select {
+  padding: 3px 10px;
+  font-size: 12.5px;
+  border-radius: var(--radius-full);
+}
+
+@media (max-width: 760px) {
+  .adm-tabs {
+    overflow-x: auto;
+  }
+
+  .adm-tabs button {
+    padding: 6px 10px;
+    font-size: 13px;
+    flex: 0 0 auto;
+  }
+
+  .adm-file {
+    max-width: 160px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

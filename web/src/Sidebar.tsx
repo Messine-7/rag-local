@@ -15,8 +15,9 @@ interface Props {
   onAdmin: (page: AdminPage) => void; // admins : supervision, couche sémantique
 }
 
-export type AdminPage = "monitoring" | "semantic";
+export type AdminPage = "admin" | "monitoring" | "semantic";
 const ADMIN_PAGES: [AdminPage, string, string][] = [
+  ["admin", "Administration", "documents, comptes, groupes et droits, sauvegardes"],
   ["monitoring", "Supervision", "système, questions, erreurs, tentatives interdites"],
   ["semantic", "Couche sémantique", "vocabulaire et descriptions de la base métier"],
 ];

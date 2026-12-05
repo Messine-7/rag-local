@@ -195,10 +195,56 @@ def alerts_for(snapshot: dict[str, Any]) -> list[dict[str, str]]:
     queue = snapshot["queue"]
     if queue["waiting"] >= max(1, queue["max_waiting"] // 2):
         add("warning", f"File d'attente chargée : {queue['waiting']} question(s) en attente")
+    backup = snapshot.get("backup")
+    if backup and backup["max_age_hours"]:
+        if backup["last_ok_at"] is None:
+            add(
+                "warning",
+                "Aucune sauvegarde réussie : lancer deploy/backup.sh (README, « Sauvegardes »)",
+            )
+        elif backup["age_hours"] > backup["max_age_hours"]:
+            add(
+                "warning",
+                f"Dernière sauvegarde réussie il y a {backup['age_hours']:.0f} h "
+                f"(attendue toutes les 24 h) : vérifier le timer rag-local-backup",
+            )
+        if backup["last"] and backup["last"]["ok"] is False:
+            add(
+                "warning",
+                f"Dernière sauvegarde en échec : {backup['last']['error'] or 'voir backup.log'}",
+            )
     failed = snapshot["database"].get("documents", {}).get("failed", 0)
     if failed:
         add("info", f"{failed} document(s) en échec d'ingestion")
     return alerts
+
+
+async def _backup(conn: psycopg.AsyncConnection, settings: Settings) -> dict[str, Any]:
+    """Dernière sauvegarde (deploy/backup.sh) et dernière réussie, avec son âge."""
+    cur = await conn.execute(
+        "SELECT started_at, finished_at, ok, target, detail FROM backup_runs"
+        " ORDER BY started_at DESC LIMIT 1"
+    )
+    last = await cur.fetchone()
+    cur = await conn.execute(
+        "SELECT finished_at, detail FROM backup_runs WHERE ok ORDER BY started_at DESC LIMIT 1"
+    )
+    good = await cur.fetchone()
+    age = (datetime.now(UTC) - good[0]).total_seconds() / 3600 if good and good[0] else None
+    return {
+        "max_age_hours": settings.backup_max_age_hours,
+        "last": None
+        if last is None
+        else {
+            "started_at": last[0].isoformat(timespec="seconds"),
+            "ok": last[2],
+            "target": last[3],
+            "error": last[4].get("error"),
+        },
+        "last_ok_at": good[0].isoformat(timespec="seconds") if good and good[0] else None,
+        "age_hours": round(age, 1) if age is not None else None,
+        "size_bytes": good[1].get("total_bytes") if good else None,
+    }
 
 
 async def system_snapshot(
@@ -217,6 +263,7 @@ async def system_snapshot(
         "ollama": ollama,
         "voice": voice,
         "database": await _database(conn),
+        "backup": await _backup(conn, settings),
         "queue": {
             "slots": queue.slots,
             "active": queue.active,

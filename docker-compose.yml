@@ -50,6 +50,8 @@ services:
       VOICE_STT_MODEL: ${VOICE_STT_MODEL:-Systran/faster-whisper-large-v3}
       VOICE_TTS_MODEL: ${VOICE_TTS_MODEL:-speaches-ai/piper-fr_FR-siwis-medium}
       VOICE_SPEED: ${VOICE_SPEED:-1.0}
+      # Sauvegardes (phase 8.3, deploy/backup.sh) : alerte au-delà de cet âge ; 0 = sans alerte
+      BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-36}
     volumes:
       - uploads:/data/uploads # PDF reçus, lus ensuite par le worker
     depends_on:

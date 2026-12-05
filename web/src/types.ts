@@ -87,6 +87,9 @@ export interface DocumentInfo {
   scheduled_for: string | null;
   error: string | null;
   chunks: number;
+  uploaded_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
 }
 
 /** Message affiché : enregistré, ou en cours de réponse (streaming). */
@@ -112,6 +115,14 @@ export interface ChatMessage {
 export interface Alert {
   level: "critical" | "warning" | "info";
   text: string;
+}
+
+export interface BackupStatus {
+  max_age_hours: number;
+  last: { started_at: string; ok: boolean | null; target: string; error: string | null } | null;
+  last_ok_at: string | null;
+  age_hours: number | null;
+  size_bytes: number | null;
 }
 
 export interface SystemSnapshot {
@@ -143,6 +154,7 @@ export interface SystemSnapshot {
   };
   voice: { ok: boolean; error?: string } | null;
   database: { ok: boolean; latency_ms: number; documents: Record<string, number> };
+  backup?: BackupStatus;
   queue: {
     slots: number;
     active: number;
@@ -248,4 +260,60 @@ export interface SemanticTable {
 export interface SemanticLayer {
   tables: SemanticTable[];
   entries: SemanticEntry[];
+}
+
+// --- Administration (phase 8.2) et sauvegardes (phase 8.3) -----------------------------
+
+export interface AdminUser {
+  id: number;
+  username: string;
+  is_admin: boolean;
+  disabled: boolean;
+  groups: string[];
+  created_at: string;
+}
+
+export interface AdminCollection {
+  id: number;
+  name: string;
+  documents: number;
+  created_at: string;
+}
+
+export interface GroupGrant {
+  collection_id: number;
+  collection: string;
+  permission: "read" | "write";
+}
+
+export interface Group {
+  id: number;
+  name: string;
+  members: string[];
+  collections: GroupGrant[];
+  tables: string[];
+}
+
+export interface SqlTable {
+  table: string;
+  description: string | null;
+  ready: boolean;
+  groups: string[];
+}
+
+export interface BackupRun {
+  id: number;
+  started_at: string;
+  finished_at: string | null;
+  ok: boolean | null;
+  target: string;
+  detail: {
+    error?: string;
+    seconds?: number;
+    rag_bytes?: number;
+    metier_bytes?: number;
+    pdf_count?: number;
+    pdf_copied?: number;
+    total_bytes?: number;
+  };
 }

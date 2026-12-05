@@ -1,5 +1,7 @@
 """Administration (phase 5.2) : comptes, collections, groupes et droits groupe → collection ;
-phase 6.2 : droits groupe → table de la base métier (Text-to-SQL).
+phase 6.2 : droits groupe → table de la base métier (Text-to-SQL) ; phase 8.2 : mot de passe
+d'un compte, suppression d'une collection vide, documents (suppression, relance) ; phase 8.3 :
+historique des sauvegardes.
 
 Réservé aux admins, deux fois : l'API refuse (403) un non-admin, et Postgres refuse de toute
 façon les écritures sur ces tables à qui n'est pas admin (Row-Level Security, migrations 004
@@ -8,15 +10,16 @@ et 009).
 
 from collections.abc import AsyncIterator
 from datetime import datetime
+from pathlib import Path as FilePath
 from typing import Annotated, Any, Literal
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from app.audit import Audit
-from app.auth import AdminUser, CallerDB, UserExists, create_user
+from app.auth import AdminUser, CallerDB, UserExists, create_user, hash_password
 from app.config import Settings, get_settings
 from app.metier import BusinessTable, MetierUnavailable, describe_tables, query_connection
 from app.monitoring import questions_report, system_snapshot
@@ -126,6 +129,25 @@ async def change_user(
     return await _user(conn, user_id)
 
 
+class PasswordIn(BaseModel):
+    password: str = Field(min_length=10, max_length=1024)
+
+
+@router.put("/users/{user_id}/password", status_code=204)
+async def set_password(user_id: Id, req: PasswordIn, conn: CallerDB, audit: Audit) -> None:
+    """Nouveau mot de passe ; ferme les sessions ouvertes du compte (ses clés API restent)."""
+    await _user(conn, user_id)  # 404 si inconnu
+    await conn.execute(
+        "UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(req.password), user_id)
+    )
+    cur = await conn.execute(
+        "UPDATE tokens SET revoked_at = now()"
+        " WHERE user_id = %s AND kind = 'session' AND revoked_at IS NULL",
+        (user_id,),
+    )
+    await audit("admin", op="password_set", user_id=user_id, sessions_closed=cur.rowcount)
+
+
 # --- Collections ------------------------------------------------------------------------
 
 
@@ -163,6 +185,80 @@ async def add_collection(req: CollectionCreate, conn: CallerDB, audit: Audit) ->
     assert row is not None
     await audit("admin", op="collection_create", collection_id=row[0], name=row[1])
     return AdminCollectionOut(**dict(zip(AdminCollectionOut.model_fields, row, strict=True)))
+
+
+@router.delete("/collections/{collection_id}", status_code=204)
+async def delete_collection(collection_id: Id, conn: CallerDB, audit: Audit) -> None:
+    """Supprime une collection vide (et les droits des groupes sur elle). Une collection qui
+    contient des documents est refusée (409) : les supprimer d'abord."""
+    try:
+        cur = await conn.execute("DELETE FROM collections WHERE id = %s", (collection_id,))
+    except psycopg.errors.ForeignKeyViolation as exc:
+        raise HTTPException(
+            status_code=409, detail="la collection contient des documents : les supprimer d'abord"
+        ) from exc
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="collection inconnue")
+    await audit("admin", op="collection_delete", collection_id=collection_id)
+
+
+# --- Documents (phase 8.2) --------------------------------------------------------------
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+async def delete_document(
+    document_id: Id,
+    conn: CallerDB,
+    audit: Audit,
+    settings: Annotated[Settings, Depends(get_settings)],
+    background: BackgroundTasks,
+) -> None:
+    """Supprime un document, ses chunks et ses jobs ; le PDF quitte le disque s'il ne sert à
+    aucun autre document. Refusé (409) pendant son ingestion."""
+    cur = await conn.execute(
+        "DELETE FROM documents WHERE id = %s AND status <> 'processing'"
+        " RETURNING sha256, filename, collection_id",
+        (document_id,),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        cur = await conn.execute("SELECT status FROM documents WHERE id = %s", (document_id,))
+        if await cur.fetchone():
+            raise HTTPException(status_code=409, detail="ingestion en cours : réessayer ensuite")
+        raise HTTPException(status_code=404, detail="document inconnu")
+    sha256, filename, collection_id = row
+    cur = await conn.execute("SELECT EXISTS (SELECT FROM documents WHERE sha256 = %s)", (sha256,))
+    shared = (await cur.fetchone())[0]  # type: ignore[index]
+    await audit(
+        "admin",
+        op="document_delete",
+        document_id=document_id,
+        collection_id=collection_id,
+        filename=filename,
+    )
+    if not shared:
+        # Après la réponse, donc après la validation de la transaction : un échec plus haut
+        # laisse le document et son fichier en place
+        background.add_task(FilePath(settings.upload_dir, f"{sha256}.pdf").unlink, missing_ok=True)
+
+
+@router.post("/documents/{document_id}/retry")
+async def retry_document(document_id: Id, conn: CallerDB, audit: Audit) -> dict[str, Any]:
+    """Remet dans la file un document dont l'ingestion a échoué (tout de suite)."""
+    cur = await conn.execute(
+        "UPDATE documents SET status = 'pending', error = NULL, ingest = 'now', updated_at = now()"
+        " WHERE id = %s AND status = 'failed' RETURNING id",
+        (document_id,),
+    )
+    if await cur.fetchone() is None:
+        cur = await conn.execute("SELECT status FROM documents WHERE id = %s", (document_id,))
+        found = await cur.fetchone()
+        if found is None:
+            raise HTTPException(status_code=404, detail="document inconnu")
+        raise HTTPException(status_code=409, detail=f"document {found[0]}, pas en échec")
+    await conn.execute("INSERT INTO jobs (document_id) VALUES (%s)", (document_id,))
+    await audit("admin", op="document_retry", document_id=document_id)
+    return {"id": document_id, "status": "pending"}
 
 
 # --- Groupes et droits ------------------------------------------------------------------
@@ -379,6 +475,32 @@ async def revoke_table(group_id: Id, table: TableName, conn: CallerDB, audit: Au
         raise HTTPException(status_code=404, detail="aucun droit de ce groupe sur cette table")
     await audit("admin", op="sql_revoke", group_id=group_id, table=table)
     return await _group(conn, group_id)
+
+
+# --- Sauvegardes (phase 8.3) ------------------------------------------------------------
+
+
+class BackupOut(BaseModel):
+    id: int
+    started_at: datetime
+    finished_at: datetime | None
+    ok: bool | None  # None : en cours, ou interrompue
+    target: str
+    detail: dict[str, Any]
+
+
+@router.get("/backups")
+async def list_backups(
+    conn: CallerDB, limit: Annotated[int, Query(ge=1, le=200)] = 30
+) -> list[BackupOut]:
+    """Dernières sauvegardes (deploy/backup.sh) : fichiers, tailles, durée, erreur."""
+    cur = await conn.execute(
+        "SELECT id, started_at, finished_at, ok, target, detail FROM backup_runs"
+        " ORDER BY started_at DESC LIMIT %s",
+        (limit,),
+    )
+    fields = list(BackupOut.model_fields)
+    return [BackupOut(**dict(zip(fields, r, strict=True))) for r in await cur.fetchall()]
 
 
 # --- Charge et durées des questions (phase 7.3) -----------------------------------------
