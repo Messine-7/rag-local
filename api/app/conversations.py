@@ -22,7 +22,12 @@ Règles :
 par exemple [1] ou [2][3].
 - Si les extraits ne permettent pas de répondre, dis-le clairement ; n'invente rien et \
 n'utilise pas tes connaissances générales.
+- La liste des documents disponibles (plus bas) répond aux questions sur les documents \
+eux-mêmes (lesquels, combien, de quoi ils parlent d'après leur titre) ; le contenu d'un \
+document ne s'affirme qu'à partir de ses extraits.
 - Sois précis et concis."""
+
+MAX_LISTED_DOCUMENTS = 100  # au-delà, la liste est tronquée (et le dit)
 
 NO_PASSAGE_ANSWER = (
     "Je n'ai trouvé aucun passage pertinent dans les documents auxquels vous avez accès "
@@ -165,14 +170,54 @@ def citations_of(passages: list[Passage]) -> list[dict[str, Any]]:
     ]
 
 
+Document = tuple[str, str, int | None]  # nom du fichier, collection, pages
+
+
+async def readable_documents(
+    conn: psycopg.AsyncConnection, collections: list[str] | None = None
+) -> list[Document]:
+    """Documents prêts que l'appelant peut lire (Row-Level Security), éventuellement limités
+    à des collections. Un de plus que la limite, pour savoir si la liste est tronquée."""
+    cur = await conn.execute(
+        "SELECT d.filename, c.name, d.pages FROM documents d"
+        " JOIN collections c ON c.id = d.collection_id"
+        " WHERE d.status = 'ready'"
+        "   AND (%(collections)s::text[] IS NULL OR c.name = ANY (%(collections)s::text[]))"
+        " ORDER BY c.name, d.filename LIMIT %(limit)s",
+        {"collections": collections or None, "limit": MAX_LISTED_DOCUMENTS + 1},
+    )
+    return [(filename, collection, pages) for filename, collection, pages in await cur.fetchall()]
+
+
+def document_list(documents: list[Document]) -> str:
+    """Section « Documents disponibles » du prompt."""
+    lines = [
+        f"- {filename} (collection {collection}"
+        + (f", {pages} page{'s' if pages > 1 else ''})" if pages else ")")
+        for filename, collection, pages in documents[:MAX_LISTED_DOCUMENTS]
+    ]
+    if len(documents) > MAX_LISTED_DOCUMENTS:
+        count = f"plus de {MAX_LISTED_DOCUMENTS}, liste tronquée"
+    else:
+        count = str(len(documents))
+    return f"Documents disponibles ({count}) :\n" + "\n".join(lines)
+
+
 def build_messages(
-    question: str, passages: list[Passage], history: list[Message]
+    question: str,
+    passages: list[Passage],
+    history: list[Message],
+    documents: list[Document] | None = None,
 ) -> list[dict[str, str]]:
-    """Prompt : consignes et extraits numérotés, historique récent, puis la question."""
+    """Prompt : consignes, documents disponibles, extraits numérotés, historique récent, puis
+    la question."""
     extracts = "\n\n".join(
         f"[{n}] {p.filename}, page {p.page}\n{p.content}" for n, p in enumerate(passages, start=1)
     )
-    messages = [{"role": "system", "content": f"{SYSTEM_PROMPT}\n\nExtraits :\n\n{extracts}"}]
+    system = SYSTEM_PROMPT
+    if documents:
+        system += f"\n\n{document_list(documents)}"
+    messages = [{"role": "system", "content": f"{system}\n\nExtraits :\n\n{extracts}"}]
     messages += [{"role": m.role, "content": m.content} for m in history]
     messages.append({"role": "user", "content": question})
     return messages

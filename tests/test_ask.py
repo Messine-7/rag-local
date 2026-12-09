@@ -126,6 +126,9 @@ def test_reader_gets_only_passages_he_can_read(anon_client, world, fake_llm):
     system = fake_llm.calls[0]["messages"][0]["content"]
     assert "serveur GPU" in system
     assert "salaires" not in system
+    # Liste des documents lisibles, pour « quels documents as-tu ? » : pas ceux des autres
+    assert "Documents disponibles (1) :\n- architecture.pdf (collection tech)" in system
+    assert "salaires.pdf" not in system
 
 
 def test_voice_question_asks_for_a_spoken_answer(anon_client, world, fake_llm):

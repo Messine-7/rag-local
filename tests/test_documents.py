@@ -111,6 +111,32 @@ def test_worker_indexes_document(client, sql, worker):
     assert len(nearest) == 1
 
 
+def test_document_title_is_indexed_with_each_chunk(client, sql, worker):
+    # Un CV qui ne nomme pas la personne : seul le nom du fichier la désigne
+    upload(client, make_pdf("Expérience : Data Analyst chez EDF."), name="Guillaume DAUMUR.pdf")
+    embedder = FakeEmbedder()
+    texts: list[str] = []
+    real_embed = embedder.embed
+
+    async def spy(batch, *, model):
+        texts.extend(batch)
+        return await real_embed(batch, model=model)
+
+    embedder.embed = spy
+    assert worker(embedder) is True
+    assert texts and all(t.startswith("Document : Guillaume DAUMUR\n\n") for t in texts)
+    # Le contenu gardé (cité dans les réponses) reste celui du PDF
+    assert sql("SELECT doc_title, content FROM chunks") == [
+        ("Guillaume DAUMUR", "Expérience : Data Analyst chez EDF.")
+    ]
+    # La recherche plein texte trouve le chunk par le nom, absent du texte du PDF
+    found = sql(
+        "SELECT count(*) FROM chunks"
+        " WHERE content_tsv @@ websearch_to_tsquery('french', 'Guillaume Daumur')"
+    )
+    assert found == [(1,)]
+
+
 def test_pdf_without_text_fails_without_retry(client, sql, worker):
     doc_id = upload(client, make_pdf("")).json()["id"]
     worker(FakeEmbedder())

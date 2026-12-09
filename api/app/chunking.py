@@ -78,3 +78,15 @@ def chunk_pages(pages: Sequence[str], max_chars: int, overlap: int) -> list[Chun
         for number, text in enumerate(pages, start=1)
         for content in split_text(text, max_chars, overlap)
     ]
+
+
+def document_title(filename: str) -> str:
+    """Titre d'un document : son nom de fichier sans l'extension .pdf (même règle que la
+    migration 016). Souvent le seul endroit où figure le sujet (nom de la personne d'un CV…)."""
+    return re.sub(r"\.pdf$", "", filename.strip(), flags=re.IGNORECASE)
+
+
+def embedding_text(title: str, content: str) -> str:
+    """Texte vectorisé d'un chunk : le titre du document en tête, pour qu'une question qui
+    nomme le document (« le CV de Guillaume ») retrouve aussi les chunks qui ne le nomment pas."""
+    return f"Document : {title}\n\n{content}" if title else content

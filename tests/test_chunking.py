@@ -1,6 +1,13 @@
 import pytest
 
-from app.chunking import Chunk, chunk_pages, normalize, split_text
+from app.chunking import (
+    Chunk,
+    chunk_pages,
+    document_title,
+    embedding_text,
+    normalize,
+    split_text,
+)
 
 
 def test_normalize_joins_lines_and_keeps_paragraphs():
@@ -48,3 +55,14 @@ def test_invalid_overlap():
 def test_chunk_pages_keeps_page_numbers():
     chunks = chunk_pages(["Page un.", "", "Page trois."], max_chars=100, overlap=10)
     assert chunks == [Chunk(page=1, content="Page un."), Chunk(page=3, content="Page trois.")]
+
+
+def test_document_title_drops_the_extension():
+    assert document_title("CV Luana Laborie - Harvard.PDF") == "CV Luana Laborie - Harvard"
+    assert document_title("notes.pdf.txt") == "notes.pdf.txt"
+
+
+def test_embedding_text_puts_the_title_first():
+    expected = "Document : Guillaume DAUMUR\n\nExpérience"
+    assert embedding_text("Guillaume DAUMUR", "Expérience") == expected
+    assert embedding_text("", "Expérience") == "Expérience"

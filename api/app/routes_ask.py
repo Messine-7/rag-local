@@ -74,6 +74,7 @@ from app.conversations import (
     get_conversation,
     get_messages,
     list_conversations,
+    readable_documents,
 )
 from app.llm import LLMClient, LLMError, Usage, get_llm
 from app.llm_queue import LLMQueue, QueueFull
@@ -681,7 +682,9 @@ async def _plan_rag(
     if not passages:  # rien d'accessible : pas d'appel au modèle
         return Plan(messages=None, fixed_answer=NO_PASSAGE_ANSWER, search_query=search_query)
     return Plan(
-        messages=build_messages(req.question, passages, history),
+        messages=build_messages(
+            req.question, passages, history, await readable_documents(conn, req.collections)
+        ),
         citations=citations_of(passages),
         search_query=search_query,
     )

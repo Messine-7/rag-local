@@ -17,7 +17,7 @@ from typing import Protocol
 
 import psycopg
 
-from app.chunking import chunk_pages
+from app.chunking import chunk_pages, document_title, embedding_text
 from app.config import Settings, get_settings
 from app.db import migrate, to_vector
 from app.llm import LLMClient
@@ -86,12 +86,13 @@ async def ingest(
 ) -> int:
     """Indexe le document du job ; renvoie le nombre de chunks."""
     cur = await conn.execute(
-        "SELECT sha256, collection_id FROM documents WHERE id = %s", (job.document_id,)
+        "SELECT sha256, collection_id, filename FROM documents WHERE id = %s", (job.document_id,)
     )
     row = await cur.fetchone()
     if row is None:
         raise PermanentError("document supprimé")
-    sha256, collection_id = row
+    sha256, collection_id, filename = row
+    title = document_title(filename)
     path = Path(settings.upload_dir) / f"{sha256}.pdf"
     if not path.exists():
         raise PermanentError(f"fichier introuvable : {path.name}")
@@ -107,7 +108,8 @@ async def ingest(
     vectors: list[list[float]] = []
     for start in range(0, len(chunks), settings.embed_batch_size):
         batch = chunks[start : start + settings.embed_batch_size]
-        vectors.extend(await embedder.embed([c.content for c in batch], model=settings.embed_model))
+        texts = [embedding_text(title, c.content) for c in batch]
+        vectors.extend(await embedder.embed(texts, model=settings.embed_model))
     if len(vectors) != len(chunks):
         raise RuntimeError(f"{len(vectors)} embeddings reçus pour {len(chunks)} chunks")
     if any(len(v) != settings.embed_dimensions for v in vectors):
@@ -123,8 +125,9 @@ async def ingest(
             await cur.executemany(
                 """
                 INSERT INTO chunks
-                    (document_id, collection_id, chunk_index, page, content, embedding, embed_model)
-                VALUES (%s, %s, %s, %s, %s, %s::vector, %s)
+                    (document_id, collection_id, chunk_index, page, doc_title, content,
+                     embedding, embed_model)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::vector, %s)
                 """,
                 [
                     (
@@ -132,6 +135,7 @@ async def ingest(
                         collection_id,
                         i,
                         c.page,
+                        title,
                         c.content,
                         to_vector(v),
                         settings.embed_model,
