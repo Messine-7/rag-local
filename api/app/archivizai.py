@@ -43,6 +43,11 @@ Dans la conversation, une réponse précédente sans requête SQL vient d'une au
 elle dit ne pas savoir, n'en conclus pas que la question est impossible ici.
 La question peut être dictée et mal transcrite (« noms d'images » pour « nombre d'images ») : \
 choisis le sens que le schéma permet.
+Personnes : username est en général le prénom seul, en minuscules (« Gianni Messina » a pour \
+username gianni). Quand la question nomme quelqu'un, cherche le prénom seul, sans le nom de \
+famille et sans tenir compte des majuscules : username ILIKE '%gianni%'. Jamais username = \
+'Gianni', ni ILIKE '%gianni messina%', même si une requête précédente de la conversation l'a \
+fait.
 Images : les colonnes generated_image (image produite) et original_image (image de départ) de \
 api_generated_image contiennent le chemin d'un fichier. Si l'utilisateur veut voir, afficher ou \
 montrer des images, sélectionne generated_image telle quelle (sans la modifier ni la concaténer ; \
