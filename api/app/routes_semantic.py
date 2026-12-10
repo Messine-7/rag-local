@@ -11,24 +11,59 @@ DELETE /admin/semantic/entries/{id}
 GET    /admin/semantic/preview              ce que voit le modèle qui écrit le SQL (toutes
                                             les tables, comme un admin)
 
+Paramètre source (metier par défaut, ou archivizai) : la base décrite.
+
 Réservé aux admins (API et Row-Level Security) ; chaque modification va au journal d'accès.
 """
 
+from collections.abc import AsyncIterator
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Path
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, Field
 
+from app import archivizai
 from app.audit import Audit
 from app.auth import CallerDB, CurrentUser
-from app.routes_admin import MetierDB
-from app.semantic import Layer, catalog, load_layer, semantic_text
+from app.config import Settings, get_settings
+from app.metier import MetierUnavailable, query_connection
+from app.semantic import CatalogTable, Layer, catalog, load_layer, semantic_text
 from app.text_to_sql import schema_text
 
 router = APIRouter(prefix="/admin/semantic", tags=["couche sémantique"])
 
 Kind = Literal["synonym", "metric", "join", "rule"]
 EntryId = Annotated[int, Path(ge=1)]
+Source = Literal["metier", "archivizai"]
+
+
+async def described_db(
+    settings: Annotated[Settings, Depends(get_settings)], source: Source = "metier"
+) -> AsyncIterator[psycopg.AsyncConnection]:
+    """Connexion à la base décrite (catalogue seulement), ou 503."""
+    try:
+        async with (
+            archivizai.connection(settings)
+            if source == archivizai.NAME
+            else query_connection(settings.metier_database_url)
+        ) as conn:
+            yield conn
+    except MetierUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+DescribedDB = Annotated[psycopg.AsyncConnection, Depends(described_db)]
+
+
+async def _catalog(db: psycopg.AsyncConnection, layer: Layer, source: Source) -> list[CatalogTable]:
+    tables = await catalog(db, layer)
+    if source == archivizai.NAME:  # pas de rôle par table : toutes interrogeables
+        tables = [t for t in tables if t.name not in archivizai.HIDDEN_TABLES]
+        for t in tables:
+            t.has_role = True
+            t.columns = [c for c in t.columns if c.name not in archivizai.HIDDEN_COLUMNS]
+    return tables
 
 
 class ColumnOut(BaseModel):
@@ -73,9 +108,9 @@ class PreviewOut(BaseModel):
     semantic: str
 
 
-async def _layer_out(conn: CallerDB, metier: MetierDB) -> LayerOut:
-    layer = await load_layer(conn)
-    tables = await catalog(metier, layer)
+async def _layer_out(conn: CallerDB, metier: DescribedDB, source: Source) -> LayerOut:
+    layer = await load_layer(conn, source)
+    tables = await _catalog(metier, layer, source)
     return LayerOut(
         tables=[
             TableOut(
@@ -91,7 +126,7 @@ async def _layer_out(conn: CallerDB, metier: MetierDB) -> LayerOut:
     )
 
 
-async def _check_tables(metier: MetierDB, names: list[str]) -> list[str]:
+async def _check_tables(metier: DescribedDB, names: list[str]) -> list[str]:
     known = {t.name for t in await catalog(metier, Layer())}
     unknown = sorted(set(names) - known)
     if unknown:
@@ -102,15 +137,20 @@ async def _check_tables(metier: MetierDB, names: list[str]) -> list[str]:
 
 
 @router.get("")
-async def get_layer(conn: CallerDB, metier: MetierDB) -> LayerOut:
+async def get_layer(conn: CallerDB, metier: DescribedDB, source: Source = "metier") -> LayerOut:
     """Tables et colonnes de la base métier avec leurs descriptions (d'origine et effectives),
     et les entrées de la couche sémantique."""
-    return await _layer_out(conn, metier)
+    return await _layer_out(conn, metier, source)
 
 
 @router.put("/descriptions")
 async def set_description(
-    req: DescriptionIn, conn: CallerDB, metier: MetierDB, audit: Audit, user: CurrentUser
+    req: DescriptionIn,
+    conn: CallerDB,
+    metier: DescribedDB,
+    audit: Audit,
+    user: CurrentUser,
+    source: Source = "metier",
 ) -> LayerOut:
     """Description d'une table (column vide) ou d'une colonne, montrée au modèle à la place de
     celle de la base métier. description vide : retour à celle d'origine."""
@@ -123,41 +163,50 @@ async def set_description(
     text = " ".join(req.description.split())
     if text:
         await conn.execute(
-            "INSERT INTO semantic_descriptions (table_name, column_name, description, updated_by)"
-            " VALUES (%s, %s, %s, %s) ON CONFLICT (table_name, column_name) DO UPDATE"
+            "INSERT INTO semantic_descriptions"
+            " (source, table_name, column_name, description, updated_by)"
+            " VALUES (%s, %s, %s, %s, %s)"
+            " ON CONFLICT (source, table_name, column_name) DO UPDATE"
             " SET description = EXCLUDED.description, updated_at = now(),"
             " updated_by = EXCLUDED.updated_by",
-            (req.table, req.column, text, user.id),
+            (source, req.table, req.column, text, user.id),
         )
     else:
         await conn.execute(
-            "DELETE FROM semantic_descriptions WHERE table_name = %s AND column_name = %s",
-            (req.table, req.column),
+            "DELETE FROM semantic_descriptions"
+            " WHERE source = %s AND table_name = %s AND column_name = %s",
+            (source, req.table, req.column),
         )
     await audit(
         "admin",
         op="semantic_description",
+        source=source,
         table=req.table,
         column=req.column or None,
         reset=not text,
     )
-    return await _layer_out(conn, metier)
+    return await _layer_out(conn, metier, source)
 
 
 @router.post("/entries", status_code=201)
 async def add_entry(
-    req: EntryIn, conn: CallerDB, metier: MetierDB, audit: Audit, user: CurrentUser
+    req: EntryIn,
+    conn: CallerDB,
+    metier: DescribedDB,
+    audit: Audit,
+    user: CurrentUser,
+    source: Source = "metier",
 ) -> EntryOut:
     """Synonyme, indicateur, jointure recommandée ou règle."""
     tables = await _check_tables(metier, req.tables)
     cur = await conn.execute(
-        "INSERT INTO semantic_entries (kind, term, definition, tables, updated_by)"
-        " VALUES (%s, %s, %s, %s, %s) RETURNING id",
-        (req.kind, req.term.strip(), req.definition.strip(), tables, user.id),
+        "INSERT INTO semantic_entries (source, kind, term, definition, tables, updated_by)"
+        " VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+        (source, req.kind, req.term.strip(), req.definition.strip(), tables, user.id),
     )
     row = await cur.fetchone()
     assert row is not None
-    await audit("admin", op="semantic_entry_create", entry_id=row[0], kind=req.kind)
+    await audit("admin", op="semantic_entry_create", source=source, entry_id=row[0], kind=req.kind)
     return EntryOut(
         id=row[0],
         kind=req.kind,
@@ -172,19 +221,22 @@ async def change_entry(
     entry_id: EntryId,
     req: EntryIn,
     conn: CallerDB,
-    metier: MetierDB,
+    metier: DescribedDB,
     audit: Audit,
     user: CurrentUser,
+    source: Source = "metier",
 ) -> EntryOut:
     tables = await _check_tables(metier, req.tables)
     cur = await conn.execute(
         "UPDATE semantic_entries SET kind = %s, term = %s, definition = %s, tables = %s,"
-        " updated_at = now(), updated_by = %s WHERE id = %s",
-        (req.kind, req.term.strip(), req.definition.strip(), tables, user.id, entry_id),
+        " updated_at = now(), updated_by = %s WHERE id = %s AND source = %s",
+        (req.kind, req.term.strip(), req.definition.strip(), tables, user.id, entry_id, source),
     )
     if cur.rowcount != 1:
         raise HTTPException(status_code=404, detail="entrée inconnue")
-    await audit("admin", op="semantic_entry_update", entry_id=entry_id, kind=req.kind)
+    await audit(
+        "admin", op="semantic_entry_update", source=source, entry_id=entry_id, kind=req.kind
+    )
     return EntryOut(
         id=entry_id,
         kind=req.kind,
@@ -203,12 +255,17 @@ async def delete_entry(entry_id: EntryId, conn: CallerDB, audit: Audit) -> None:
 
 
 @router.get("/preview")
-async def preview(conn: CallerDB, metier: MetierDB) -> PreviewOut:
+async def preview(conn: CallerDB, metier: DescribedDB, source: Source = "metier") -> PreviewOut:
     """Schéma et couche sémantique tels que le modèle les reçoit pour écrire le SQL (toutes
     les tables interrogeables, comme pour un admin)."""
-    layer = await load_layer(conn)
-    tables = [t.name for t in await catalog(metier, layer) if t.has_role]
+    layer = await load_layer(conn, source)
+    tables = [t.name for t in await _catalog(metier, layer, source) if t.has_role]
     return PreviewOut(
-        schema=await schema_text(metier, tables, layer.descriptions),
+        schema=await schema_text(
+            metier,
+            tables,
+            layer.descriptions,
+            archivizai.HIDDEN_COLUMNS if source == archivizai.NAME else frozenset(),
+        ),
         semantic=semantic_text(layer, tables),
     )

@@ -41,6 +41,12 @@ services:
       # Base métier : lignes gardées et durée maximale d'une requête (phase 6)
       SQL_MAX_ROWS: ${SQL_MAX_ROWS:-200}
       SQL_TIMEOUT_MS: ${SQL_TIMEOUT_MS:-5000}
+      # Base archivizai (extérieure, admins seulement) : hôte vide = désactivée
+      ARCHIVIZAI_HOST: ${ARCHIVIZAI_HOST:-}
+      ARCHIVIZAI_PORT: ${ARCHIVIZAI_PORT:-5432}
+      ARCHIVIZAI_DB: ${ARCHIVIZAI_DB:-archivizai}
+      ARCHIVIZAI_USER: ${ARCHIVIZAI_USER:-postgres}
+      ARCHIVIZAI_PASSWORD: ${POSTGRES_PASSWORD_2:-}
       # File d'attente devant le serveur de modèles (phase 7.2) : autant de questions à la
       # fois qu'Ollama en traite (OLLAMA_NUM_PARALLEL), au-delà de LLM_MAX_QUEUE en attente : 503
       LLM_MAX_CONCURRENT: ${LLM_MAX_CONCURRENT:-${OLLAMA_NUM_PARALLEL:-4}}

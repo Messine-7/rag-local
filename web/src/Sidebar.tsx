@@ -19,7 +19,7 @@ export type AdminPage = "admin" | "monitoring" | "semantic";
 const ADMIN_PAGES: [AdminPage, string, string][] = [
   ["admin", "Administration", "documents, comptes, groupes et droits, sauvegardes"],
   ["monitoring", "Supervision", "système, questions, erreurs, tentatives interdites"],
-  ["semantic", "Couche sémantique", "vocabulaire et descriptions de la base métier"],
+  ["semantic", "Couche sémantique", "vocabulaire et descriptions : base métier, Archivizai"],
 ];
 
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });

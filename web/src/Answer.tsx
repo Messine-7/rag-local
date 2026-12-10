@@ -92,7 +92,7 @@ export default function Answer({ message }: { message: ChatMessage }) {
           {[
             message.mode &&
               MODE_LABEL[message.mode] &&
-              `${MODE_LABEL[message.mode]}${message.route && !message.route.fallback ? " (choix auto)" : ""}`,
+              `${sql?.source === "archivizai" ? "Archivizai" : MODE_LABEL[message.mode]}${message.route && !message.route.fallback ? " (choix auto)" : ""}`,
             message.route?.fallback && "repli vers les documents",
             message.model,
             message.latencyMs != null && `${(message.latencyMs / 1000).toFixed(1)} s`,

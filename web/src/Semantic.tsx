@@ -1,4 +1,4 @@
-// Couche sémantique de la base métier (phase 8.5, admins) : ce qu'on ajoute au schéma pour
+// Couche sémantique (phase 8.5, admins), une page par base : métier et archivizai. Ce qu'on ajoute au schéma pour
 // que le modèle parle le langage de l'entreprise.
 //
 // - Vocabulaire : synonymes, indicateurs, jointures recommandées, règles. Une entrée qui
@@ -17,7 +17,7 @@ import {
   type SemanticEntryInput,
   updateSemanticEntry,
 } from "./api";
-import type { SemanticEntry, SemanticKind, SemanticLayer, SemanticTable } from "./types";
+import type { SemanticEntry, SemanticKind, SemanticLayer, SemanticSource, SemanticTable } from "./types";
 
 const KINDS: { kind: SemanticKind; label: string; hint: string; term: string; definition: string }[] = [
   {
@@ -261,7 +261,36 @@ function TableCard(props: {
 
 // --- Page ---------------------------------------------------------------------------------
 
+const SOURCES: { source: SemanticSource; label: string }[] = [
+  { source: "metier", label: "Base métier" },
+  { source: "archivizai", label: "Archivizai" },
+];
+
 export default function Semantic({ onUnauthorized }: { onUnauthorized: () => void }) {
+  const [source, setSource] = useState<SemanticSource>("metier");
+  return (
+    <section className="dash sem">
+      <div className="segmented sem-source" role="radiogroup" aria-label="Base décrite">
+        {SOURCES.map((s) => (
+          <button
+            key={s.source}
+            role="radio"
+            aria-checked={source === s.source}
+            className={source === s.source ? "on" : ""}
+            onClick={() => setSource(s.source)}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+      {/* key : chaque base a son propre état (formulaire, filtre, aperçu) */}
+      <SemanticPage key={source} source={source} onUnauthorized={onUnauthorized} />
+    </section>
+  );
+}
+
+function SemanticPage(props: { source: SemanticSource; onUnauthorized: () => void }) {
+  const { source, onUnauthorized } = props;
   const [layer, setLayer] = useState<SemanticLayer | null>(null);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -278,8 +307,8 @@ export default function Semantic({ onUnauthorized }: { onUnauthorized: () => voi
   );
 
   useEffect(() => {
-    getSemantic().then(setLayer, fail);
-  }, [fail]);
+    getSemantic(source).then(setLayer, fail);
+  }, [source, fail]);
 
   const tableNames = useMemo(() => (layer?.tables ?? []).map((t) => t.name), [layer]);
   const shownTables = useMemo(() => {
@@ -291,7 +320,7 @@ export default function Semantic({ onUnauthorized }: { onUnauthorized: () => voi
   }, [layer, filter]);
 
   const refreshPreview = () => {
-    if (preview) getSemanticPreview().then(setPreview, fail);
+    if (preview) getSemanticPreview(source).then(setPreview, fail);
   };
 
   const save = async (d: Draft) => {
@@ -304,7 +333,7 @@ export default function Semantic({ onUnauthorized }: { onUnauthorized: () => voi
         definition: d.definition,
         tables: d.tables,
       };
-      const saved = d.id ? await updateSemanticEntry(d.id, input) : await addSemanticEntry(input);
+      const saved = d.id ? await updateSemanticEntry(source, d.id, input) : await addSemanticEntry(source, input);
       setLayer((l) =>
         l && {
           ...l,
@@ -335,7 +364,7 @@ export default function Semantic({ onUnauthorized }: { onUnauthorized: () => voi
   const describe = async (table: string, column: string, text: string) => {
     setError("");
     try {
-      setLayer(await setSemanticDescription(table, column, text));
+      setLayer(await setSemanticDescription(source, table, column, text));
       refreshPreview();
     } catch (e) {
       fail(e);
@@ -344,13 +373,20 @@ export default function Semantic({ onUnauthorized }: { onUnauthorized: () => voi
 
   const togglePreview = () => {
     if (preview) setPreview(null);
-    else getSemanticPreview().then(setPreview, fail);
+    else getSemanticPreview(source).then(setPreview, fail);
   };
 
   return (
-    <section className="dash sem" aria-busy={!layer}>
+    <div className="sem-page" aria-busy={!layer}>
+      {source === "archivizai" && (
+        <p className="muted sem-intro">
+          Base <strong>archivizai</strong>, en lecture seule, considérée en entier comme la
+          collection « archivizai ». Réservée aux administrateurs : personne d'autre ne peut
+          l'interroger ni voir cette page.
+        </p>
+      )}
       <p className="muted sem-intro">
-        Ce que le modèle doit savoir de la base métier pour écrire le bon SQL : le vocabulaire de
+        Ce que le modèle doit savoir de cette base pour écrire le bon SQL : le vocabulaire de
         l'entreprise, les indicateurs, les chemins entre tables, les règles et des descriptions
         plus parlantes. Une entrée n'est montrée qu'aux utilisateurs autorisés sur toutes les
         tables qu'elle cite.
@@ -450,7 +486,7 @@ export default function Semantic({ onUnauthorized }: { onUnauthorized: () => voi
             />
           </div>
           <p className="dash-sub">
-            En gris, la description de la base métier ; ce que vous écrivez la remplace pour le
+            En gris, la description présente dans la base ; ce que vous écrivez la remplace pour le
             modèle. « Rétablir » revient à l'originale.
           </p>
           <div className="sem-tables">
@@ -478,6 +514,6 @@ export default function Semantic({ onUnauthorized }: { onUnauthorized: () => voi
           )}
         </>
       )}
-    </section>
+    </div>
   );
 }

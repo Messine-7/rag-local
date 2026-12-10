@@ -10,6 +10,8 @@ documents ; aucune collection → base. Réponse illisible ou modèle en échec 
 (comportement historique de /ask). Filet de sécurité dans routes_ask : une question
 aiguillée vers la base à laquelle le modèle répond IMPOSSIBLE repart vers les documents.
 
+Pour un admin, une troisième source : la base archivizai (app.archivizai), aussi en SQL.
+
 « Les deux sources dans une même réponse » n'est pas fait : choix entre l'une et l'autre.
 """
 
@@ -27,7 +29,7 @@ from app.metier import BusinessTable
 
 log = logging.getLogger(__name__)
 
-Route = Literal["rag", "sql"]
+Route = Literal["rag", "sql", "archivizai"]
 
 ROUTE_PROMPT = """Tu aiguilles la question d'un utilisateur vers la source qui permet d'y \
 répondre. Deux sources :
@@ -45,6 +47,17 @@ Dans une conversation, une question de suivi (« Et pour 2024 ? ») garde en gé
 de la question précédente.
 
 Réponds par un seul mot : documents ou base."""
+
+# Ajouté pour un admin quand la base archivizai est joignable
+ARCHIVIZAI_PROMPT = """Une troisième source est disponible :
+
+- archivizai : la base de données de l'application Archivizai, interrogée en SQL elle aussi.
+
+Choisis archivizai si la question nomme Archivizai, ou si ce sont les tables d'archivizai \
+(listées plus bas) qui contiennent la réponse, même sans nommer Archivizai. « base » ne désigne \
+que les tables de la base métier, jamais celles d'archivizai.
+
+Réponds par un seul mot : documents, base ou archivizai."""
 
 MAX_DOCUMENTS = 5  # noms de documents montrés par collection
 MAX_MESSAGE_CHARS = 300
@@ -85,24 +98,36 @@ def build_route_messages(
     tables: list[BusinessTable],
     history: list[Message],
     vocabulary: str = "",
+    archivizai: list[BusinessTable] | None = None,
+    archivizai_vocabulary: str = "",
 ) -> list[dict[str, str]]:
     docs = "\n".join(
         f"- {name}" + (f" : {', '.join(files)}" if files else "") for name, files in collections
     )
-    base = "\n".join(
-        f"- {t.name}" + (f" : {t.description}" if t.description else "") for t in tables
-    )
+
+    def listing(items: list[BusinessTable]) -> str:
+        return "\n".join(
+            f"- {t.name}" + (f" : {t.description}" if t.description else "") for t in items
+        )
+
+    base = listing(tables)
     lines = []
     for m in history:
         if m.role == "user":
             lines.append(f"Utilisateur : {_short(m.content)}")
         else:
             source = "base" if m.sql else "documents"
+            if m.sql and m.sql.get("source") == "archivizai":
+                source = "archivizai"
             lines.append(f"Assistant (source : {source}) : {_short(m.content)}")
     conversation = ("Conversation :\n" + "\n".join(lines) + "\n\n") if lines else ""
     system = f"{ROUTE_PROMPT}\n\nCollections de documents :\n{docs}\n\nTables de la base :\n{base}"
     if vocabulary:  # couche sémantique : ces mots relèvent de la base
         system += f"\n\nVocabulaire de la base (synonymes, indicateurs) :\n{vocabulary}"
+    if archivizai:
+        system += f"\n\n{ARCHIVIZAI_PROMPT}\n\nTables d'archivizai :\n{listing(archivizai)}"
+        if archivizai_vocabulary:
+            system += f"\n\nVocabulaire d'archivizai :\n{archivizai_vocabulary}"
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": f"{conversation}Question : {question}"},
@@ -113,6 +138,8 @@ def parse_route(text: str) -> Route | None:
     """Premier mot reconnu de la réponse ; None si aucun."""
     plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
     for word in _WORD.findall(plain):
+        if word == "archivizai":
+            return "archivizai"
         if word in ("base", "sql", "donnees"):
             return "sql"
         if word.startswith("document") or word == "rag":
@@ -130,14 +157,24 @@ async def choose_route(
     model: str,
     reasoning_effort: str | None,
     vocabulary: str = "",
+    archivizai: list[BusinessTable] | None = None,
+    archivizai_vocabulary: str = "",
 ) -> RouteChoice:
-    if not tables:
+    if not tables and not archivizai:
         return RouteChoice("rag", "no_table")
-    if not collections:
+    if not collections and not archivizai:
         return RouteChoice("sql", "no_collection")
     try:
         generation = await llm.chat(
-            build_route_messages(question, collections, tables, history, vocabulary),
+            build_route_messages(
+                question,
+                collections,
+                tables,
+                history,
+                vocabulary,
+                archivizai,
+                archivizai_vocabulary,
+            ),
             model=model,
             max_tokens=10,
             temperature=0.0,
@@ -147,6 +184,11 @@ async def choose_route(
         log.warning("aiguillage impossible, documents par défaut : %s", exc)
         return RouteChoice("rag", "model_error")
     route = parse_route(generation.text)
+    # Une source que l'appelant n'a pas ne compte pas comme un choix
+    if route == "archivizai" and not archivizai:
+        route = None
+    elif route == "sql" and not tables:  # une seule base accessible
+        route = "archivizai"
     if route is None:
         log.warning("aiguillage illisible, documents par défaut : %r", generation.text[:100])
         return RouteChoice(

@@ -19,6 +19,7 @@ export interface Citation {
 
 export interface SqlResult {
   query: string | null;
+  source?: string; // base interrogée : metier ou archivizai
   columns: string[];
   rows: unknown[][];
   truncated: boolean;
@@ -243,6 +244,9 @@ export interface QuestionsReport {
 }
 
 // --- Couche sémantique (GET /admin/semantic) ----------------------------------------------
+
+/** Base décrite par la couche sémantique ; archivizai : admins seulement. */
+export type SemanticSource = "metier" | "archivizai";
 
 export type SemanticKind = "synonym" | "metric" | "join" | "rule";
 

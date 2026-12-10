@@ -20,6 +20,9 @@ métier ; une question aiguillée vers la base à laquelle il répond IMPOSSIBLE
 les documents. Le choix est renvoyé (route) et inscrit au journal d'accès. Sans mode dans
 la requête : ASK_DEFAULT_MODE (auto avec docker compose).
 
+Base archivizai (app.archivizai), admins seulement : collections=["archivizai"], ou choix du
+mode auto. Même déroulement que le mode sql, sur cette base.
+
 Évènements SSE (stream=true, par défaut) :
   meta  {"conversation_id", "model", "mode", "route", "search_query", "citations": [...],
          "sql", "security"}
@@ -58,6 +61,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from app import archivizai
 from app.audit import Auditor, client_address
 from app.auth import Caller, CallerDB, CurrentCaller, caller_connection
 from app.charts import answer_hint, build_chart, chart_request, sql_hint
@@ -176,6 +180,7 @@ class SqlResult(BaseModel):
     """Mode sql : la requête exécutée (ou la dernière essayée) et son résultat."""
 
     query: str | None
+    source: str = "metier"  # base interrogée : metier ou archivizai
     columns: list[str] = []
     rows: list[list[Any]] = []
     truncated: bool = False  # plus de SQL_MAX_ROWS lignes : seules les premières sont gardées
@@ -189,7 +194,7 @@ class SqlResult(BaseModel):
 class RouteOut(BaseModel):
     """Mode auto : source choisie, pourquoi, et repli vers les documents."""
 
-    chosen: str  # rag ou sql
+    chosen: str  # rag, sql ou archivizai
     reason: str  # model, no_table, no_collection, collections_filter, unreadable…
     fallback: bool = False  # aiguillée vers la base, qui n'a pas pu répondre
 
@@ -506,11 +511,20 @@ async def _prepare_steps(ctx: AskContext, conn: psycopg.AsyncConnection) -> Prep
 
     mode = req.mode or settings.ask_default_mode
     route: dict[str, Any] | None = None
+    source = "metier"
     spent = Usage(0, 0)  # aiguillage, et SQL abandonné lors d'un repli
+    if (
+        req.collections == [archivizai.NAME]
+        and ctx.caller.user.is_admin
+        and archivizai.configured(settings)
+    ):  # la collection « archivizai » : toute la base
+        mode, source = "sql", archivizai.NAME
     if mode == "auto":
         with step("route"):
             choice = await _route(req, history, ctx.model, conn, ctx.caller, ctx.llm, settings)
-        mode = choice.route
+        mode = "rag" if choice.route == "rag" else "sql"
+        if choice.route == archivizai.NAME:
+            source = archivizai.NAME
         route = {"chosen": choice.route, "reason": choice.reason, "fallback": False}
         spent = Usage(choice.prompt_tokens, choice.completion_tokens)
     plan: Plan | None = None
@@ -527,6 +541,7 @@ async def _prepare_steps(ctx: AskContext, conn: psycopg.AsyncConnection) -> Prep
             settings,
             ctx.pool,
             route=route,
+            source=source,
         )
         if route is not None and plan.unanswerable:
             # Filet : la base ne permet pas de répondre, on cherche dans les documents
@@ -703,19 +718,38 @@ async def _plan_sql(
     pool: Any,
     *,
     route: dict[str, Any] | None = None,
+    source: str = "metier",
 ) -> Plan:
     """Mode sql : tables autorisées, schéma, génération et validation de la requête, trace
     « sql » validée avant chaque exécution, exécution ; une erreur SQL est renvoyée au LLM
-    pour une nouvelle tentative (SQL_MAX_ATTEMPTS)."""
+    pour une nouvelle tentative (SQL_MAX_ATTEMPTS). source : base métier, ou archivizai
+    (admins seulement)."""
+    external = source == archivizai.NAME
+    mask = archivizai.Mask({}, frozenset())
+    if external and not caller.user.is_admin:
+        raise HTTPException(status_code=403, detail="réservé aux administrateurs")
     reasoning = settings.ask_reasoning_effort or None
     try:
-        async with query_connection(settings.metier_database_url) as metier:
-            tables = await allowed_tables(conn, metier, is_admin=caller.user.is_admin)
+        async with (
+            archivizai.connection(settings)
+            if external
+            else query_connection(settings.metier_database_url)
+        ) as metier:
+            if external:
+                tables = [t.name for t in await archivizai.tables(metier)]
+                mask = await archivizai.load_mask(metier)
+            else:
+                tables = await allowed_tables(conn, metier, is_admin=caller.user.is_admin)
             if not tables:
                 return Plan(messages=None, fixed_answer=NO_TABLE_ANSWER, unanswerable=True)
             with step("schema"):
-                layer = await load_layer(conn)  # couche sémantique (phase 8.5)
-                schema = await schema_text(metier, tables, layer.descriptions)
+                layer = await load_layer(conn, source)  # couche sémantique (phase 8.5)
+                schema = await schema_text(
+                    metier,
+                    tables,
+                    layer.descriptions,
+                    archivizai.HIDDEN_COLUMNS if external else frozenset(),
+                )
                 semantic = semantic_text(layer, tables)
 
             chart_kind = chart_request(question)
@@ -766,14 +800,21 @@ async def _plan_sql(
                 if proposed is None:
                     return finish(fixed_answer=IMPOSSIBLE_ANSWER, unanswerable=True)
                 try:
-                    valid = validate(proposed, tables, max_rows=settings.sql_max_rows)
+                    valid = validate(
+                        proposed,
+                        tables,
+                        max_rows=settings.sql_max_rows,
+                        forbidden=archivizai.FORBIDDEN_FUNCTIONS if external else frozenset(),
+                        reserved=mask.relations,
+                        visible=mask.columns,
+                    )
                 except InvalidQuery as exc:
                     failures.append((proposed, str(exc)))
                     await signal(str(exc))
                     continue
 
                 # Rôle jetable : seulement les tables que la requête lit
-                grant = new_grant(valid.tables)
+                grant = None if external else new_grant(valid.tables)
                 # Trace validée AVANT l'exécution, sur sa propre connexion : elle reste même
                 # si la requête échoue ou si l'API s'arrête pendant l'exécution
                 async with caller_connection(pool, caller.token_hash) as log_conn:
@@ -782,23 +823,29 @@ async def _plan_sql(
                         conversation_id=conversation_id,
                         model=model,
                         attempt=attempt,
-                        **grant.trace(),
+                        **(
+                            grant.trace()
+                            if grant
+                            else {"source": source, "tables_read": list(valid.tables)}
+                        ),
                         **({"route": route} if route else {}),
                     )
                 sql: dict[str, Any] = {
                     "query": valid.sql,
+                    "source": source,
                     "tables": list(valid.tables),
                     "attempts": attempt,
                 }
                 try:
                     with step("sql_execute"):
-                        result = await run_query(
-                            metier,
-                            grant,
-                            valid.sql,
-                            max_rows=settings.sql_max_rows,
-                            timeout_ms=settings.sql_timeout_ms,
-                        )
+                        limits = {
+                            "max_rows": settings.sql_max_rows,
+                            "timeout_ms": settings.sql_timeout_ms,
+                        }
+                        if grant is None:
+                            result = await archivizai.run_query(metier, valid.sql, **limits)
+                        else:
+                            result = await run_query(metier, grant, valid.sql, **limits)
                 except QueryFailed as exc:
                     failures.append((valid.sql, str(exc)))
                     continue
@@ -836,7 +883,12 @@ async def _plan_sql(
         f"Je n'ai pas réussi à écrire une requête valable ({len(failures)} essai(s)). "
         f"Dernière erreur : {last_error}"
     )
-    sql = {"query": last_query, "attempts": len(failures), "error": last_error}
+    sql = {
+        "query": last_query,
+        "source": source,
+        "attempts": len(failures),
+        "error": last_error,
+    }
     return finish(fixed_answer=answer, sql=sql)
 
 
@@ -872,6 +924,21 @@ async def _route(
             vocabulary = vocabulary_text(layer, names)
     except MetierUnavailable:
         pass  # pas de base métier : documents
+    extra: list[BusinessTable] = []
+    extra_vocabulary = ""
+    if caller.user.is_admin and archivizai.configured(settings):
+        try:
+            async with archivizai.connection(settings) as external:
+                layer = await load_layer(conn, archivizai.NAME)
+                extra = [
+                    dataclasses.replace(
+                        t, description=layer.descriptions.get((t.name, ""), t.description)
+                    )
+                    for t in await archivizai.tables(external)
+                ]
+                extra_vocabulary = vocabulary_text(layer, {t.name for t in extra})
+        except MetierUnavailable as exc:
+            log.warning("aiguillage sans archivizai : %s", exc)
     return await choose_route(
         llm,
         req.question,
@@ -881,6 +948,8 @@ async def _route(
         model=model,
         reasoning_effort=settings.ask_reasoning_effort or None,
         vocabulary=vocabulary,
+        archivizai=extra,
+        archivizai_vocabulary=extra_vocabulary,
     )
 
 

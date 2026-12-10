@@ -111,6 +111,7 @@ def test_question_answered_from_an_allowed_table(anon_client, world, fake_llm, s
     assert body["citations"] == []
     assert body["sql"] == {
         "query": BEST,
+        "source": "metier",
         "columns": ["nom", "prix"],
         "rows": [["Batterie", 899]],
         "truncated": False,

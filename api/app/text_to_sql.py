@@ -106,12 +106,14 @@ async def schema_text(
     conn: psycopg.AsyncConnection,
     tables: list[str],
     descriptions: dict[tuple[str, str], str] | None = None,
+    hidden: frozenset[str] = frozenset(),
 ) -> str:
     """Description des tables autorisées : colonnes, types, descriptions, clés primaires et
     étrangères (vers des tables autorisées seulement). Lue dans pg_catalog : metier_query n'a
     aucun droit sur les tables, et information_schema ne montre que les colonnes lisibles.
     descriptions : celles de la couche sémantique (app.semantic), qui remplacent les
-    COMMENT ON ; clé (table, colonne), colonne '' pour la table."""
+    COMMENT ON ; clé (table, colonne), colonne '' pour la table. hidden : colonnes à
+    ne pas montrer."""
     descriptions = descriptions or {}
     cur = await conn.execute(
         "SELECT c.relname, obj_description(c.oid, 'pg_class'), a.attname,"
@@ -140,6 +142,8 @@ async def schema_text(
     blocks: list[str] = []
     current = None
     for table, table_doc, name, type_, not_null, doc in columns:
+        if name in hidden:
+            continue
         table_doc = descriptions.get((table, ""), table_doc)
         doc = descriptions.get((table, name), doc)
         if table != current:
@@ -208,8 +212,20 @@ class ValidQuery:
     tables: tuple[str, ...]  # tables lues (sans les CTE)
 
 
-def validate(query: str, allowed: list[str], *, max_rows: int) -> ValidQuery:
-    """Vérifie la requête du LLM et impose un LIMIT ; InvalidQuery sinon."""
+def validate(
+    query: str,
+    allowed: list[str],
+    *,
+    max_rows: int,
+    forbidden: frozenset[str] = frozenset(),
+    reserved: frozenset[str] = frozenset(),
+    visible: dict[str, list[str]] | None = None,
+) -> ValidQuery:
+    """Vérifie la requête du LLM et impose un LIMIT ; InvalidQuery sinon. forbidden : fonctions
+    refusées en plus de FORBIDDEN_FUNCTIONS ; reserved : noms qu'un WITH ne peut pas prendre
+    (tables réelles, sinon « WITH t AS (SELECT * FROM t) » cacherait la lecture de t) ;
+    visible : tables à colonnes masquées, remplacées par une sous-requête de leurs colonnes
+    visibles."""
     try:
         statements = [s for s in sqlglot.parse(query, dialect=DIALECT) if s is not None]
     except sqlglot.errors.SqlglotError as exc:
@@ -223,10 +239,12 @@ def validate(query: str, allowed: list[str], *, max_rows: int) -> ValidQuery:
         raise InvalidQuery("lecture seule : aucune modification permise")
     for func in tree.find_all(exp.Func):
         name = func.name if isinstance(func, exp.Anonymous) else func.sql_name()
-        if name.lower() in FORBIDDEN_FUNCTIONS:
+        if name.lower() in FORBIDDEN_FUNCTIONS | forbidden:
             raise InvalidQuery(f"fonction interdite : {name.lower()}")
 
     ctes = {cte.alias_or_name for cte in tree.find_all(exp.CTE)}
+    if taken := sorted(name for name in ctes if name.lower() in reserved):
+        raise InvalidQuery(f"nom de WITH déjà pris par une table : {', '.join(taken)}")
     used: set[str] = set()
     for table in tree.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
@@ -238,6 +256,19 @@ def validate(query: str, allowed: list[str], *, max_rows: int) -> ValidQuery:
     refused = sorted(used - set(allowed))
     if refused:
         raise InvalidQuery(f"table inconnue ou non autorisée : {', '.join(refused)}")
+
+    for table in list(tree.find_all(exp.Table)):
+        columns = (visible or {}).get(table.name) if table.name not in ctes else None
+        if not columns or not isinstance(table.this, exp.Identifier):
+            continue
+        masked = exp.select(*(exp.column(c, quoted=True) for c in columns)).from_(
+            exp.to_table(table.name, dialect=DIALECT)
+        )
+        alias = table.args.get("alias") or exp.TableAlias(this=exp.to_identifier(table.name))
+        replacement = exp.Subquery(this=masked, alias=alias.copy())
+        if joins := table.args.get("joins"):
+            replacement.set("joins", [j.copy() for j in joins])
+        table.replace(replacement)
 
     # Une ligne de plus que max_rows : run_query sait ainsi si le résultat est tronqué
     cap = max_rows + 1

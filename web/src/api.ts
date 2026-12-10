@@ -17,6 +17,7 @@ import type {
   QuestionsReport,
   SemanticEntry,
   SemanticLayer,
+  SemanticSource,
   SqlTable,
   SystemSnapshot,
   User,
@@ -179,21 +180,30 @@ export const listBackups = () => request<BackupRun[]>("/admin/backups");
 
 // --- Couche sémantique (phase 8.5, admins) -----------------------------------------------
 
-export const getSemantic = () => request<SemanticLayer>("/admin/semantic");
+export const getSemantic = (source: SemanticSource) =>
+  request<SemanticLayer>(`/admin/semantic?source=${source}`);
 
-export const setSemanticDescription = (table: string, column: string, description: string) =>
-  request<SemanticLayer>("/admin/semantic/descriptions", {
+export const setSemanticDescription = (
+  source: SemanticSource,
+  table: string,
+  column: string,
+  description: string,
+) =>
+  request<SemanticLayer>(`/admin/semantic/descriptions?source=${source}`, {
     method: "PUT",
     body: JSON.stringify({ table, column, description }),
   });
 
 export type SemanticEntryInput = Omit<SemanticEntry, "id">;
 
-export const addSemanticEntry = (entry: SemanticEntryInput) =>
-  request<SemanticEntry>("/admin/semantic/entries", { method: "POST", body: JSON.stringify(entry) });
+export const addSemanticEntry = (source: SemanticSource, entry: SemanticEntryInput) =>
+  request<SemanticEntry>(`/admin/semantic/entries?source=${source}`, {
+    method: "POST",
+    body: JSON.stringify(entry),
+  });
 
-export const updateSemanticEntry = (id: number, entry: SemanticEntryInput) =>
-  request<SemanticEntry>(`/admin/semantic/entries/${id}`, {
+export const updateSemanticEntry = (source: SemanticSource, id: number, entry: SemanticEntryInput) =>
+  request<SemanticEntry>(`/admin/semantic/entries/${id}?source=${source}`, {
     method: "PUT",
     body: JSON.stringify(entry),
   });
@@ -201,8 +211,8 @@ export const updateSemanticEntry = (id: number, entry: SemanticEntryInput) =>
 export const deleteSemanticEntry = (id: number) =>
   request<void>(`/admin/semantic/entries/${id}`, { method: "DELETE" });
 
-export const getSemanticPreview = () =>
-  request<{ schema: string; semantic: string }>("/admin/semantic/preview");
+export const getSemanticPreview = (source: SemanticSource) =>
+  request<{ schema: string; semantic: string }>(`/admin/semantic/preview?source=${source}`);
 
 // --- Mode vocal (phase 8.3) ---------------------------------------------------------------
 

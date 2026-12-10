@@ -1702,6 +1702,15 @@ span.cite {
 
 /* --- Couche sémantique (phase 8.5) --------------------------------------------------- */
 
+.sem-source {
+  align-self: flex-start;
+  margin-bottom: 1rem;
+}
+
+.sem-page {
+  display: contents;
+}
+
 .sem-intro {
   margin: 8px 0 0;
   max-width: 820px;

@@ -48,16 +48,17 @@ class Layer:
         return [e for e in self.entries if set(e.tables) <= allowed]
 
 
-async def load_layer(conn: psycopg.AsyncConnection) -> Layer:
-    """Couche sémantique complète (connexion à la base du RAG)."""
+async def load_layer(conn: psycopg.AsyncConnection, source: str = "metier") -> Layer:
+    """Couche sémantique d'une base, metier ou archivizai (connexion à la base du RAG)."""
     cur = await conn.execute(
-        "SELECT table_name, column_name, description FROM semantic_descriptions"
+        "SELECT table_name, column_name, description FROM semantic_descriptions WHERE source = %s",
+        (source,),
     )
     descriptions = {(t, c): d for t, c, d in await cur.fetchall()}
     cur = await conn.execute(
         "SELECT id, kind, term, definition, tables FROM semantic_entries"
-        " ORDER BY array_position(%s::text[], kind), lower(term), id",
-        (list(KINDS),),
+        " WHERE source = %s ORDER BY array_position(%s::text[], kind), lower(term), id",
+        (source, list(KINDS)),
     )
     entries = [Entry(*row) for row in await cur.fetchall()]
     return Layer(descriptions, entries)

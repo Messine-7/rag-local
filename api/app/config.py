@@ -58,6 +58,12 @@ class Settings:
     # Vide : pas de base métier. Son nom de base sert aussi au propriétaire (app.admin).
     metier_database_url: str = ""
     metier_db_password: str = ""  # posé sur metier_query au démarrage de l'API
+    # Base archivizai (app.archivizai), extérieure, admins seulement. Hôte vide : désactivée.
+    archivizai_host: str = ""
+    archivizai_port: int = 5432
+    archivizai_db: str = "archivizai"
+    archivizai_user: str = "postgres"
+    archivizai_password: str = ""
     sql_max_rows: int = 200  # lignes gardées d'un résultat
     sql_timeout_ms: int = 5000  # au-delà, Postgres annule la requête
     # Phase 6.3 : POST /ask en mode sql
@@ -162,6 +168,11 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         ask_rewrite_max_tokens=int(env.get("ASK_REWRITE_MAX_TOKENS", "200")),
         metier_database_url=env.get("METIER_DATABASE_URL", ""),
         metier_db_password=env.get("METIER_DB_PASSWORD", ""),
+        archivizai_host=env.get("ARCHIVIZAI_HOST", "").strip(),
+        archivizai_port=int(env.get("ARCHIVIZAI_PORT") or "5432"),
+        archivizai_db=env.get("ARCHIVIZAI_DB") or "archivizai",
+        archivizai_user=env.get("ARCHIVIZAI_USER") or "postgres",
+        archivizai_password=env.get("ARCHIVIZAI_PASSWORD", ""),
         sql_max_rows=int(env.get("SQL_MAX_ROWS", "200")),
         sql_timeout_ms=int(env.get("SQL_TIMEOUT_MS", "5000")),
         sql_max_attempts=max(1, int(env.get("SQL_MAX_ATTEMPTS", "2"))),
