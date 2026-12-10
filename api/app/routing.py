@@ -54,8 +54,9 @@ ARCHIVIZAI_PROMPT = """Une troisième source est disponible :
 - archivizai : la base de données de l'application Archivizai, interrogée en SQL elle aussi.
 
 Choisis archivizai si la question nomme Archivizai, ou si ce sont les tables d'archivizai \
-(listées plus bas) qui contiennent la réponse, même sans nommer Archivizai. « base » ne désigne \
-que les tables de la base métier, jamais celles d'archivizai.
+(listées plus bas) qui contiennent la réponse, même sans nommer Archivizai ; aussi pour voir ou \
+afficher des images générées. « base » ne désigne que les tables de la base métier, jamais \
+celles d'archivizai.
 
 Réponds par un seul mot : documents, base ou archivizai."""
 

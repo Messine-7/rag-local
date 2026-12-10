@@ -17,6 +17,7 @@ from app.llm_queue import LLMQueue
 from app.metier import set_query_password
 from app.observability import AskStats
 from app.routes_admin import router as admin_router
+from app.routes_archivizai import router as archivizai_router
 from app.routes_ask import router as ask_router
 from app.routes_auth import router as auth_router
 from app.routes_documents import collections_router
@@ -71,6 +72,7 @@ app.include_router(collections_router, dependencies=[Depends(current_user)])
 app.include_router(ask_router, dependencies=[Depends(current_user)])
 app.include_router(voice_router, dependencies=[Depends(current_user)])
 app.include_router(admin_router, dependencies=[Depends(admin_user)])
+app.include_router(archivizai_router, dependencies=[Depends(admin_user)])
 app.include_router(semantic_router, dependencies=[Depends(admin_user)])
 
 

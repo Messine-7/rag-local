@@ -46,6 +46,7 @@ services:
       ARCHIVIZAI_PORT: ${ARCHIVIZAI_PORT:-5432}
       ARCHIVIZAI_DB: ${ARCHIVIZAI_DB:-archivizai}
       ARCHIVIZAI_USER: ${ARCHIVIZAI_USER:-postgres}
+      ARCHIVIZAI_MEDIA_URL: ${ARCHIVIZAI_MEDIA_URL:-} # images ; vide = non affichées
       ARCHIVIZAI_PASSWORD: ${POSTGRES_PASSWORD_2:-}
       # File d'attente devant le serveur de modèles (phase 7.2) : autant de questions à la
       # fois qu'Ollama en traite (OLLAMA_NUM_PARALLEL), au-delà de LLM_MAX_QUEUE en attente : 503
@@ -55,6 +56,7 @@ services:
       VOICE_BASE_URL: ${VOICE_BASE_URL-http://voice:8000/v1}
       VOICE_STT_MODEL: ${VOICE_STT_MODEL:-Systran/faster-whisper-large-v3}
       VOICE_TTS_MODEL: ${VOICE_TTS_MODEL:-speaches-ai/piper-fr_FR-siwis-medium}
+      VOICE_PROMPT: ${VOICE_PROMPT:-} # vocabulaire soufflé à Whisper ; vide = celui de config.py
       VOICE_SPEED: ${VOICE_SPEED:-1.0}
       # Sauvegardes (phase 8.3, deploy/backup.sh) : alerte au-delà de cet âge ; 0 = sans alerte
       BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-36}

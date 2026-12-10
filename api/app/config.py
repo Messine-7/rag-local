@@ -64,6 +64,7 @@ class Settings:
     archivizai_db: str = "archivizai"
     archivizai_user: str = "postgres"
     archivizai_password: str = ""
+    archivizai_media_url: str = ""  # adresse des images (app.routes_archivizai) ; vide : sans
     sql_max_rows: int = 200  # lignes gardées d'un résultat
     sql_timeout_ms: int = 5000  # au-delà, Postgres annule la requête
     # Phase 6.3 : POST /ask en mode sql
@@ -89,6 +90,7 @@ class Settings:
     voice_tts_model: str = "speaches-ai/piper-fr_FR-siwis-medium"
     voice_tts_voice: str = "siwis"  # exigé par l'API ; une voix Piper n'en a qu'une
     voice_language: str = "fr"
+    voice_prompt: str = ""  # indice de vocabulaire pour la transcription ; vide : aucun
     voice_speed: float = 1.0
     voice_timeout_s: float = 60.0
     voice_max_audio_mb: int = 10  # une question parlée de 30 s en webm/opus : environ 0,5 Mo
@@ -96,6 +98,12 @@ class Settings:
     # supervision. 0 : pas de surveillance (dev, tests) ; docker-compose.yml passe 36.
     backup_max_age_hours: int = 0
 
+
+# Indice donné à Whisper : une question type, avec les mots qu'il transcrit mal sans cela
+VOICE_PROMPT = (
+    "Questions sur l'application Archivizai : le nombre d'utilisateurs d'Archivizai, un pie"
+    " chart du nombre d'images générées par utilisateur."
+)
 
 INGEST_CHOICES = ("now", "night")
 
@@ -173,6 +181,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         archivizai_db=env.get("ARCHIVIZAI_DB") or "archivizai",
         archivizai_user=env.get("ARCHIVIZAI_USER") or "postgres",
         archivizai_password=env.get("ARCHIVIZAI_PASSWORD", ""),
+        archivizai_media_url=env.get("ARCHIVIZAI_MEDIA_URL", "").strip(),
         sql_max_rows=int(env.get("SQL_MAX_ROWS", "200")),
         sql_timeout_ms=int(env.get("SQL_TIMEOUT_MS", "5000")),
         sql_max_attempts=max(1, int(env.get("SQL_MAX_ATTEMPTS", "2"))),
@@ -190,6 +199,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         voice_tts_model=env.get("VOICE_TTS_MODEL", "speaches-ai/piper-fr_FR-siwis-medium"),
         voice_tts_voice=env.get("VOICE_TTS_VOICE", "siwis"),
         voice_language=env.get("VOICE_LANGUAGE", "fr"),
+        voice_prompt=env.get("VOICE_PROMPT") or VOICE_PROMPT,
         voice_speed=float(env.get("VOICE_SPEED", "1.0")),
         voice_timeout_s=float(env.get("VOICE_TIMEOUT_S", "60")),
         voice_max_audio_mb=int(env.get("VOICE_MAX_AUDIO_MB", "10")),

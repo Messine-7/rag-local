@@ -174,11 +174,15 @@ def build_sql_messages(
     failures: list[tuple[str, str]],
     semantic: str = "",
     chart_hint: str = "",
+    context: str = "",
 ) -> list[dict[str, str]]:
     """Prompt de génération ; failures : requêtes déjà essayées et leur erreur ; semantic :
     couche sémantique (app.semantic.semantic_text), à suivre en priorité ; chart_hint : forme
-    du résultat pour le graphique demandé (app.charts.sql_hint)."""
+    du résultat pour le graphique demandé (app.charts.sql_hint) ; context : précisions sur la
+    base interrogée."""
     system = f"{SQL_PROMPT}\n\nSchéma :\n\n{schema}"
+    if context:
+        system += f"\n\n{context}"
     if chart_hint:
         system += f"\n\nGraphique : {chart_hint}"
     if semantic:

@@ -783,7 +783,13 @@ async def _plan_sql(
                     with step("sql_generate"):
                         generation = await llm.chat(
                             build_sql_messages(
-                                question, schema, history, failures, semantic, chart_sql
+                                question,
+                                schema,
+                                history,
+                                failures,
+                                semantic,
+                                chart_sql,
+                                archivizai.SQL_CONTEXT if external else "",
                             ),
                             model=model,
                             max_tokens=settings.sql_max_tokens,
@@ -863,6 +869,9 @@ async def _plan_sql(
                     return finish(fixed_answer=EMPTY_ANSWER, sql=sql)
                 if chart_kind:
                     sql["chart"] = build_chart(chart_kind, result.columns, rows)
+                display_hint = answer_hint(sql["chart"]) if chart_kind else ""
+                if external and any(archivizai.is_image(v) for row in rows for v in row):
+                    display_hint = f"{display_hint}\n{archivizai.IMAGES_HINT}".strip()
                 messages = build_answer_messages(
                     question,
                     valid.sql,
@@ -871,7 +880,7 @@ async def _plan_sql(
                     truncated=result.truncated,
                     prompt_rows=settings.sql_prompt_rows,
                     history=history,
-                    chart_hint=answer_hint(sql["chart"]) if chart_kind else "",
+                    chart_hint=display_hint,
                 )
                 return finish(messages=messages, sql=sql)
     except MetierUnavailable as exc:

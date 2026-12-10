@@ -6,13 +6,16 @@ propriétaire, superutilisateur comme en production : c'est le cas le plus risqu
 
 import asyncio
 
+import httpx
 import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 
 from app import archivizai
 from app.config import get_settings
+from app.main import app
 from app.metier import QueryDenied, QueryFailed, QueryTimeout
+from app.routes_archivizai import media_client
 from app.text_to_sql import InvalidQuery, validate
 from test_metier import metier  # noqa: F401  (fixture)
 from test_routing import FakeLLM, ask_auto, fake_llm  # noqa: F401  (fixtures)
@@ -192,6 +195,14 @@ def test_secrets_hidden_from_the_model_and_the_page(anon_client, secrets, fake_l
         assert "users_user" in page and "password" not in page and "authtoken" not in page
 
 
+def test_sql_context_only_for_archivizai(anon_client, linked, fake_llm):  # noqa: F811
+    fake_llm.sql = ["SELECT nom FROM produit", "SELECT nom FROM produit"]
+    ask_sql(anon_client, linked["bob"])
+    ask_sql(anon_client, linked["admin"], collections=["archivizai"])
+    prompts = [m[0]["content"] for m in fake_llm.generations]
+    assert archivizai.SQL_CONTEXT not in prompts[0] and archivizai.SQL_CONTEXT in prompts[1]
+
+
 # --- Questions ----------------------------------------------------------------------------
 
 
@@ -238,6 +249,78 @@ def test_unreachable_database_does_not_break_auto_mode(
     get_settings.cache_clear()
     fake_llm.route_text, fake_llm.sql = "base", ["SELECT nom FROM produit"]
     assert ask_auto(anon_client, linked["admin"])["mode"] in ("sql", "rag")
+
+
+# --- Images -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../secret.jpg",
+        "generated/../x.jpg",
+        "generated/a/b.jpg",
+        "/generated/a.jpg",
+        "https://exemple.fr/a.jpg",
+        "generated/a.jpg?x=1",
+        "generated/%2e%2e.jpg",
+        "generated/a.svg",
+        "profile/a.jpg",
+        "generated/a.jpg\n",
+    ],
+)
+def test_only_expected_image_paths(path):
+    assert archivizai.is_image("generated/generated_1.jpg")
+    assert archivizai.is_image("original/source_image_nuJ1wd4.png")
+    assert not archivizai.is_image(path)
+
+
+@pytest.fixture
+def media(linked, monkeypatch):
+    """Faux site d'images : generated/ok.jpg existe, page.jpg renvoie du HTML."""
+    asked = []
+
+    def handler(request):
+        asked.append(str(request.url))
+        if request.url.path.endswith("/ok.jpg"):
+            return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=b"JPEG")
+        if request.url.path.endswith("/page.jpg"):
+            return httpx.Response(200, headers={"content-type": "text/html"}, content=b"<script>")
+        return httpx.Response(404)
+
+    monkeypatch.setenv("ARCHIVIZAI_MEDIA_URL", "https://images.test/media/")
+    get_settings.cache_clear()
+    app.dependency_overrides[media_client] = lambda: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    )
+    yield asked
+    app.dependency_overrides.pop(media_client, None)
+
+
+def test_image_proxy(anon_client, linked, media):
+    def get(path, who="admin"):
+        return anon_client.get(
+            "/admin/archivizai/image", params={"path": path}, headers=linked[who]
+        )
+
+    r = get("generated/ok.jpg")
+    assert r.status_code == 200 and r.content == b"JPEG"
+    assert r.headers["content-type"] == "image/jpeg"
+    assert "private" in r.headers["cache-control"]
+    assert media == ["https://images.test/media/generated/ok.jpg"]
+    assert get("generated/absente.jpg").status_code == 404
+    assert get("generated/page.jpg").status_code == 502  # pas une image : jamais relayée
+    asked = len(media)
+    assert get("../secret.jpg").status_code == 400
+    assert get("generated/ok.jpg", "bob").status_code == 403
+    assert len(media) == asked  # refusées sans rien demander au site
+
+
+def test_answer_knows_that_images_are_shown(anon_client, linked, fake_llm):  # noqa: F811
+    fake_llm.sql = ["SELECT 'generated/ok.jpg' AS image FROM produit LIMIT 1"]
+    r = ask_sql(anon_client, linked["admin"], "Montre une image", collections=["archivizai"])
+    assert r.json()["sql"]["rows"] == [["generated/ok.jpg"]]
+    assert archivizai.IMAGES_HINT in fake_llm.answers[0][0]["content"]
 
 
 # --- Couche sémantique ----------------------------------------------------------------------

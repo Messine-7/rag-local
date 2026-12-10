@@ -4,6 +4,7 @@
 // l'hologramme) ou un par un, puis qu'on replie.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { imagesOf } from "./images";
 import { ApiError, transcribe } from "./api";
 import Answer from "./Answer";
 import Hologramme from "./Hologramme";
@@ -74,7 +75,10 @@ export default function Voice(props: ConversationProps) {
   const last = exchanges[exchanges.length - 1];
   if (last?.answer?.pending) awaited.current.add(last.key);
   const chartReady =
-    last && !last.answer?.pending && last.answer?.sql?.chart && !last.answer.sql.chart.error
+    last &&
+    !last.answer?.pending &&
+    ((last.answer?.sql?.chart && !last.answer.sql.chart.error) ||
+      imagesOf(last.answer?.sql).length > 0)
       ? last.key
       : null;
   useEffect(() => {

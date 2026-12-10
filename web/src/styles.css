@@ -2395,3 +2395,32 @@ button.small {
     max-width: none;
   }
 }
+
+/* Images d'Archivizai sous une réponse */
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.gallery figure {
+  margin: 0;
+  min-width: 0;
+}
+.gallery img,
+.gallery-missing {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 10px;
+  background: #f1f0ef;
+}
+.gallery figcaption {
+  margin-top: 4px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}

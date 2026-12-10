@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from openai import APIStatusError, AsyncOpenAI, OpenAIError
+from openai import NOT_GIVEN, APIStatusError, AsyncOpenAI, OpenAIError
 
 from app.config import Settings, get_settings
 
@@ -115,6 +115,7 @@ class VoiceClient:
                 model=self._settings.voice_stt_model,
                 file=(filename, audio, content_type),
                 language=self._settings.voice_language,
+                prompt=self._settings.voice_prompt or NOT_GIVEN,
                 response_format="json",
             )
         except OpenAIError as exc:

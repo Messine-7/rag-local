@@ -12,6 +12,7 @@ seule, annulée à la fin, statement_timeout ; et si le compte est superutilisat
 est exécutée sous le rôle prédéfini pg_read_all_data (lecture des tables, rien d'autre).
 """
 
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -33,6 +34,31 @@ from app.metier import (
 )
 
 NAME = "archivizai"
+
+# Ajouté au prompt du SQL : ce que le schéma ne dit pas
+SQL_CONTEXT = """Cette base est celle de l'application Archivizai : « l'application », \
+« Archivizai » ou un nom approchant (question dictée : « Archiviz AI », « Archivi CI »…) la \
+désignent, inutile de chercher ce nom dans le schéma.
+Dans la conversation, une réponse précédente sans requête SQL vient d'une autre source : si \
+elle dit ne pas savoir, n'en conclus pas que la question est impossible ici.
+La question peut être dictée et mal transcrite (« noms d'images » pour « nombre d'images ») : \
+choisis le sens que le schéma permet.
+Images : les colonnes generated_image (image produite) et original_image (image de départ) de \
+api_generated_image contiennent le chemin d'un fichier. Si l'utilisateur veut voir, afficher ou \
+montrer des images, sélectionne generated_image telle quelle (sans la modifier ni la concaténer ; \
+original_image en plus seulement s'il la demande), avec username et created_at, sans les \
+chemins vides, les plus récentes d'abord, LIMIT 12 sauf autre nombre demandé."""
+
+# Réponse accompagnée d'images : elles sont affichées à part, sous le texte
+IMAGES_HINT = (
+    "- Les images de ce résultat sont affichées sous ta réponse : ne dis pas que tu ne peux pas "
+    "les montrer, ne recopie ni chemin de fichier ni tableau ; présente-les en une phrase."
+)
+# Chemin d'image en base ; même règle dans web/src/images.ts
+_IMAGE = re.compile(
+    r"(generated|original)/[A-Za-z0-9][A-Za-z0-9_.-]*\.(jpe?g|png|webp)", re.IGNORECASE
+)
+IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 
 # Jamais montrées, ni au modèle ni à l'admin : sessions, jetons, codes et inscriptions en attente
 HIDDEN_TABLES = frozenset(
@@ -82,6 +108,10 @@ FORBIDDEN_FUNCTIONS = frozenset(
         "ts_rewrite",
     }
 )
+
+
+def is_image(value: object) -> bool:
+    return isinstance(value, str) and _IMAGE.fullmatch(value) is not None
 
 
 def configured(settings: Settings) -> bool:

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { imagesOf, type ResultImage } from "./images";
 import Hologramme from "./Hologramme";
 import SqlChart from "./SqlChart";
 import type { ChatMessage, Citation, SqlResult } from "./types";
@@ -83,6 +84,7 @@ export default function Answer({ message }: { message: ChatMessage }) {
       )}
       {error && <p className="error">{error}</p>}
       {sql?.chart && (content || !pending) && <SqlChart chart={sql.chart} />}
+      {sql && (content || !pending) && <Gallery images={imagesOf(sql)} />}
       {sql && <SqlBlock sql={sql} />}
       {citations && citations.length > 0 && (
         <Sources citations={citations} active={active} onSelect={setActive} />
@@ -138,6 +140,33 @@ function Sources(props: {
 }
 
 const MAX_ROWS = 50;
+
+/** Images d'Archivizai ; un clic ouvre l'image en grand dans un nouvel onglet. */
+function Gallery({ images }: { images: ResultImage[] }) {
+  const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
+  if (images.length === 0) return null;
+  return (
+    <div className="gallery">
+      {images.slice(0, MAX_ROWS).map((image) => (
+        <figure key={image.path}>
+          {missing.has(image.path) ? (
+            <div className="gallery-missing muted small">Image indisponible</div>
+          ) : (
+            <a href={image.url} target="_blank" rel="noreferrer" title="Ouvrir en grand">
+              <img
+                src={image.url}
+                alt={image.caption || image.path}
+                loading="lazy"
+                onError={() => setMissing((m) => new Set(m).add(image.path))}
+              />
+            </a>
+          )}
+          {image.caption && <figcaption className="muted small">{image.caption}</figcaption>}
+        </figure>
+      ))}
+    </div>
+  );
+}
 
 function SqlBlock({ sql }: { sql: SqlResult }) {
   return (

@@ -79,6 +79,8 @@ def sql_hint(request: Request) -> str:
     hint = (
         "L'utilisateur veut un graphique de ce résultat : la première colonne donne les "
         "étiquettes (catégorie ou période), les suivantes des nombres (une à trois colonnes)."
+        " S'il demande des éléments par catégorie sans donner de calcul (« les images par "
+        "utilisateur », « les noms d'utilisateurs et leurs images »), compte-les avec count(*)."
     )
     if request == "pie":
         hint += (
