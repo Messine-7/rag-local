@@ -125,7 +125,7 @@ autre site ne peut pas l'ajouter. `POST /auth/logout` révoque la session et eff
 ## Interface web
 
 Application React (TypeScript, Vite) dans [web/](web/), servie par l'API sur
-`https://<machine-hôte>/ui/` (`/` y redirige) : même adresse que l'API, donc un seul cookie
+`https://<machine-hôte>/rag/` (`/` y redirige) : même adresse que l'API, donc un seul cookie
 de session et aucun service de plus à déployer. L'image la teste (`npm test`) et la construit
 dans une étape Node de [api/Dockerfile](api/Dockerfile) ; seuls les fichiers produits passent
 dans l'image finale.
@@ -145,7 +145,7 @@ dans l'image finale.
   (matière blanche, reliefs et creux par les ombres, accent acier unique, police Geist
   embarquée), thème clair seulement.
 
-Développement (Node 24) : `npm run dev` sert l'interface sur `http://localhost:5173/ui/` et
+Développement (Node 24) : `npm run dev` sert l'interface sur `http://localhost:5173/rag/` et
 relaie les appels vers l'API (`RAG_API`, `http://localhost:8000` par défaut) ; même origine
 pour le navigateur, donc le cookie fonctionne comme en production.
 
@@ -876,7 +876,7 @@ exécutant `sql` sur Chinook v1.4.5, sans égalité au bord d'un « top N ». M�
 | Dossier | Rôle |
 |---|---|
 | `api/` | code Python de l'image : API FastAPI, worker d'ingestion (`app/worker.py`), migrations SQL |
-| `web/` | interface web (React, TypeScript, Vite), servie par l'API sur `/ui/` ; mode vocal dans `web/src/voice/` et `Voice.tsx` |
+| `web/` | interface web (React, TypeScript, Vite), servie par l'API sur `/rag/` ; mode vocal dans `web/src/voice/` et `Voice.tsx` |
 | `client/` | notes pour le client |
 | `tests/` | tests pytest |
 | `deploy/` | déploiement pull sur la machine hôte (`install-timer.sh` l'installe, `compose.sh` pour l'exploitation) ; sauvegardes (`backup.sh`, `install-backup-timer.sh`, `restore-check.sh`) |

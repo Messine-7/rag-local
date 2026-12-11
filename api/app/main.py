@@ -77,15 +77,15 @@ app.include_router(semantic_router, dependencies=[Depends(admin_user)])
 
 
 # Interface web (phase 8) : application React construite dans l'image (api/Dockerfile), servie
-# sur /ui/ à la même adresse que l'API — le cookie de session reste sur un seul site.
+# sur /rag/ à la même adresse que l'API — le cookie de session reste sur un seul site.
 WEB_DIR = Path(os.getenv("WEB_DIR", Path(__file__).resolve().parent.parent / "web"))
 if WEB_DIR.is_dir():
-    app.mount("/ui", StaticFiles(directory=WEB_DIR, html=True), name="ui")
+    app.mount("/rag", StaticFiles(directory=WEB_DIR, html=True), name="rag")
 
 
 @app.get("/", include_in_schema=False)
 async def root() -> RedirectResponse:
-    return RedirectResponse("/ui/")
+    return RedirectResponse("/rag/")
 
 
 @app.get("/health")

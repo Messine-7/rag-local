@@ -150,4 +150,4 @@ def test_cookie_logout_revokes_and_clears(anon_client, run_db):
 
 def test_root_redirects_to_the_web_interface(anon_client):
     response = anon_client.get("/", follow_redirects=False)
-    assert (response.status_code, response.headers["location"]) == (307, "/ui/")
+    assert (response.status_code, response.headers["location"]) == (307, "/rag/")

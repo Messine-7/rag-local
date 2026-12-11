@@ -30,7 +30,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
 COPY api/app ./app
-# Servie par l'API sous /ui/ (app/main.py, WEB_DIR)
+# Servie par l'API sous /rag/ (app/main.py, WEB_DIR)
 COPY --from=web /web/dist ./web
 
 EXPOSE 8000
