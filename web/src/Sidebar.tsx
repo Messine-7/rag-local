@@ -64,7 +64,10 @@ export default function Sidebar(props: Props) {
   return (
     <aside className="sidebar" aria-label="Volet des conversations">
       <header className="sidebar-head">
-        <span className="brand">RAG local</span>
+        <span className="brand">
+          <img className="brand-logo" src={`${import.meta.env.BASE_URL}icone.svg`} alt="" width={28} height={28} />
+          RAG local
+        </span>
         <button className="icon" onClick={props.onClose} aria-label="Masquer le volet" title="Masquer le volet">
           «
         </button>
