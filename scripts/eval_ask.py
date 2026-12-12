@@ -28,6 +28,8 @@ Pour chaque modèle, chaque question est posée dans une nouvelle conversation, 
 questions de suivi. Toutes les réponses sont recueillies, puis jugées à la fin (un seul
 changement de modèle dans la VRAM). Mesures :
 - recherche : le document attendu est-il parmi les extraits, en tête, à la bonne page ?
+  Rappel@k, précision@k et MRR, sur les k extraits envoyés au modèle (ASK_TOP_K), à la page
+  quand le jeu donne les pages, sinon au document (voir retrieval_scores) ;
 - citations : la réponse cite-t-elle (par [n]) un extrait du document attendu ?
 - réponse : un modèle juge la compare à la réponse de référence (correct, partiel, faux) ;
   pour une question hors documents, il vérifie que l'assistant dit ne pas savoir au lieu
@@ -35,6 +37,10 @@ changement de modèle dans la VRAM). Mesures :
 - temps de réponse (médiane).
 Sortie : un tableau Markdown par modèle, les échecs, et le détail en JSONL dans eval/results/.
 Les conversations créées sont supprimées ensuite (--keep pour les garder).
+
+--publish : envoie aussi les mesures chiffrées de chaque modèle à l'API (POST
+/admin/evaluations, clé d'un compte admin), pour la supervision ; jamais les questions ni
+les réponses. Avec --report, publie des résultats déjà enregistrés.
 """
 
 import argparse
@@ -218,6 +224,45 @@ def page_found(
     return any(c["page"] in pages and (not documents or _expected(c, documents)) for c in citations)
 
 
+def _relevant(citation: dict[str, Any], turn: Turn) -> bool:
+    """Extrait utile : d'un document attendu, et à une page attendue si le jeu en donne."""
+    return (not turn.documents or _expected(citation, turn.documents)) and (
+        not turn.pages or citation["page"] in turn.pages
+    )
+
+
+def retrieval_scores(citations: list[dict[str, Any]], turn: Turn) -> dict[str, Any] | None:
+    """Rappel, précision et rang réciproque des k extraits envoyés au modèle.
+
+    Ce qui est attendu : les pages du jeu (dans les documents attendus) quand il en donne,
+    sinon les documents eux-mêmes.
+    - rappel@k : part de ce qui est attendu (pages, sinon documents) présent parmi les
+      extraits ; 1 : rien ne manque ;
+    - précision@k : part des extraits qui viennent d'une page (sinon d'un document) attendue ;
+      None si aucun extrait ;
+    - rr : 1 / rang du premier extrait utile (1 : en tête, 0,5 : deuxième…), 0 s'il n'y en a
+      pas ; sa moyenne est le MRR.
+    None : rien à mesurer (question hors documents, ou sans document ni page attendus)."""
+    if not turn.answerable or not (turn.documents or turn.pages):
+        return None
+    useful = [_relevant(c, turn) for c in citations]
+    if turn.pages:
+        expected_pages = set(turn.pages)
+        found = {c["page"] for c, ok in zip(citations, useful, strict=True) if ok}
+        recall = len(found & expected_pages) / len(expected_pages)
+    else:
+        expected_docs = {_norm_name(d) for d in turn.documents}
+        found = {_norm_name(c["filename"]) for c in citations} & expected_docs
+        recall = len(found) / len(expected_docs)
+    first = next((rank for rank, ok in enumerate(useful, start=1) if ok), None)
+    return {
+        "k": len(citations),
+        "recall": recall,
+        "precision": sum(useful) / len(citations) if citations else None,
+        "rr": 1 / first if first else 0.0,
+    }
+
+
 def cited_numbers(answer: str) -> set[int]:
     return {int(n) for n in re.findall(r"\[(\d+)\]", answer)}
 
@@ -364,6 +409,7 @@ def measure(row: dict[str, Any], turn: Turn) -> dict[str, Any]:
         page_found=page_found(citations, turn.documents, turn.pages),
         cites_expected=cites_expected(answer, citations, turn.documents),
         keywords=keywords_found(answer, turn.keywords),
+        retrieval=retrieval_scores(citations, turn),
     )
     return row
 
@@ -440,8 +486,55 @@ def _pct(values: list[bool]) -> str:
     return f"{100 * sum(values) / len(values):.0f} % ({sum(values)}/{len(values)})"
 
 
+def _ratio(value: float | None) -> str:
+    return f"{100 * value:.0f} %" if value is not None else "—"
+
+
 def _mean_pct(values: list[float]) -> str:
     return f"{100 * statistics.mean(values):.0f} %" if values else "—"
+
+
+def _share(values: list[bool]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def _mean(values: list[float]) -> float | None:
+    return statistics.mean(values) if values else None
+
+
+def metrics(cases: list[Case], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Mesures chiffrées d'un modèle (parts entre 0 et 1, None : non mesuré) : celles de la
+    synthèse et de la supervision (--publish)."""
+    turns = {(c.id, k): t for c in cases for k, t in enumerate(c.turns)}
+    done = [r for r in rows if "answer" in r]
+
+    def turn(r: dict[str, Any]) -> Turn:
+        return turns[(r["case"], r["turn"])]
+
+    with_docs = [r for r in done if turn(r).documents and turn(r).answerable]
+    answerable = [r for r in done if turn(r).answerable and "verdict" in r]
+    refusals = [r for r in done if not turn(r).answerable and "verdict" in r]
+    scores = [r["retrieval"] for r in done if r.get("retrieval")]
+    latencies = [r["latency_ms"] / 1000 for r in done]
+    return {
+        "questions": len(done),
+        "errors": len(rows) - len(done),
+        "k": statistics.median([s["k"] for s in scores]) if scores else None,
+        "recall": _mean([s["recall"] for s in scores]),
+        "precision": _mean([s["precision"] for s in scores if s["precision"] is not None]),
+        "mrr": _mean([s["rr"] for s in scores]),
+        "hit_rate": _share([r["rank"] is not None for r in with_docs]),
+        "cites_expected": _share([bool(r["cites_expected"]) for r in with_docs]),
+        "correct": _share([r["verdict"] == "correct" for r in answerable]),
+        "correct_or_partial": _share([r["verdict"] in ("correct", "partiel") for r in answerable]),
+        "refusal_ok": _share([r["verdict"] == "correct" for r in refusals]),
+        "keywords": _mean(
+            [r["keywords"] for r in done if turn(r).answerable and r.get("keywords") is not None]
+        ),
+        "latency_p50_s": round(statistics.median(latencies), 2) if latencies else None,
+        "retrieval_cases": len(scores),
+        "judged_cases": len(answerable) + len(refusals),
+    }
 
 
 def summarize(cases: list[Case], rows: list[dict[str, Any]]) -> dict[str, str]:
@@ -456,8 +549,13 @@ def summarize(cases: list[Case], rows: list[dict[str, Any]]) -> dict[str, str]:
     refusals = [r for r in done if not turn(r).answerable and "verdict" in r]
     follow_ups = [r for r in with_docs if r["turn"] > 0]
     latencies = [r["latency_ms"] / 1000 for r in done]
+    m = metrics(cases, rows)
+    k = f"@{m['k']:g}" if m["k"] is not None else ""
     return {
         "Questions posées": f"{len(done)} / {len(rows)}",
+        f"Rappel{k} (pages, sinon documents)": _ratio(m["recall"]),
+        f"Précision{k}": _ratio(m["precision"]),
+        "MRR (1 / rang du premier bon extrait)": f"{m['mrr']:.2f}" if m["mrr"] is not None else "—",
         "Bon document parmi les extraits": _pct([r["rank"] is not None for r in with_docs]),
         "Bon document en tête": _pct([r["rank"] == 1 for r in with_docs]),
         "Bonne page parmi les extraits": _pct(
@@ -554,6 +652,22 @@ def failures(cases: list[Case], rows: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def publish(
+    api: Api, cases: list[Case], rows: list[dict[str, Any]], questions: str, judge: str
+) -> None:
+    """Envoie les mesures chiffrées du modèle à la supervision (compte admin requis)."""
+    model = next((r["model"] for r in rows if r.get("model")), None)
+    if model is None:
+        print("  rien à publier : aucune réponse", file=sys.stderr)
+        return
+    body = {"model": model, "questions": questions, "judge": judge, "metrics": metrics(cases, rows)}
+    try:
+        api.call("POST", "/admin/evaluations", body)
+        print(f"  {model} : mesures publiées dans la supervision", file=sys.stderr)
+    except ApiError as exc:
+        print(f"  {model} : publication refusée ({exc})", file=sys.stderr)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://localhost:8000", help="adresse de l'API")
@@ -576,6 +690,11 @@ def main() -> None:
     parser.add_argument("--no-judge", action="store_true", help="mesurer la recherche seulement")
     parser.add_argument("--only", action="append", help="seulement ces questions (id)")
     parser.add_argument("--keep", action="store_true", help="garder les conversations créées")
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help="envoyer les mesures chiffrées à la supervision (clé d'un compte admin)",
+    )
     parser.add_argument("--timeout", type=float, default=600.0, help="délai max par requête (s)")
     parser.add_argument("--out", type=Path, default=ROOT / "eval" / "results")
     parser.add_argument(
@@ -586,7 +705,7 @@ def main() -> None:
         help="refaire la synthèse à partir de résultats enregistrés, sans reposer les questions",
     )
     args = parser.parse_args()
-    if not args.token and not args.report:
+    if not args.token and (not args.report or args.publish):
         parser.error("jeton requis : --token ou variable RAG_TOKEN (l'API exige une connexion)")
     if args.questions is None:
         csv_file = ROOT / "eval" / "questions.csv"
@@ -640,6 +759,12 @@ def main() -> None:
             print(f"  détail : {details}", file=sys.stderr)
             runs[label] = rows
             header.append(f"- Résultats ({label}) : `{details.name}`")
+
+    if args.publish:
+        api = Api(args.url, args.token, args.timeout)
+        judge = "" if args.no_judge or args.report else args.judge_model or "défaut de l'API"
+        for rows in runs.values():
+            publish(api, cases, rows, args.questions.name, judge)
 
     text = "\n".join(report(cases, runs, header)) + "\n"
     summary = args.out / f"{stamp}-synthese.md"

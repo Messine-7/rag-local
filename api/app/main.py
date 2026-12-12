@@ -23,6 +23,8 @@ from app.routes_auth import router as auth_router
 from app.routes_documents import collections_router
 from app.routes_documents import router as documents_router
 from app.routes_llm import router as llm_router
+from app.routes_quality import admin_router as quality_admin_router
+from app.routes_quality import router as quality_router
 from app.routes_semantic import router as semantic_router
 from app.routes_voice import router as voice_router
 
@@ -71,7 +73,9 @@ app.include_router(documents_router, dependencies=[Depends(current_user)])
 app.include_router(collections_router, dependencies=[Depends(current_user)])
 app.include_router(ask_router, dependencies=[Depends(current_user)])
 app.include_router(voice_router, dependencies=[Depends(current_user)])
+app.include_router(quality_router, dependencies=[Depends(current_user)])
 app.include_router(admin_router, dependencies=[Depends(admin_user)])
+app.include_router(quality_admin_router, dependencies=[Depends(admin_user)])
 app.include_router(archivizai_router, dependencies=[Depends(admin_user)])
 app.include_router(semantic_router, dependencies=[Depends(admin_user)])
 

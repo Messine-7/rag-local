@@ -69,7 +69,8 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `POST /voice/transcribe` | mode vocal : question enregistrée (multipart, champ `file` : webm, ogg, mp4, wav) → `{"text"}` |
 | `POST /voice/speak` | mode vocal : texte (`text`, une ou quelques phrases) → audio mp3 ; renvois `[n]` et Markdown retirés avant ; 204 s'il ne reste rien à lire |
 | `POST /ask/route` | source que le mode auto choisirait (`documents` ou `base`), sans répondre |
-| `GET /conversations` / `GET /conversations/{id}` / `DELETE …` | ses conversations, une conversation avec ses messages, suppression |
+| `GET /conversations` / `GET /conversations/{id}` / `DELETE …` | ses conversations, une conversation avec ses messages (et leur signalement), suppression |
+| `PUT /messages/{id}/report` / `DELETE …` | signaler une de ses réponses comme incorrecte (`comment` facultatif, 2 000 caractères au plus ; à nouveau : remplace le commentaire), retirer le signalement (voir « Supervision ») |
 | `/admin/users`, `/admin/collections`, `/admin/groups…`, `/admin/sql/tables` | administration, réservée aux admins (voir « Gouvernance » et « Base métier ») |
 | `PUT /admin/users/{id}/password` | nouveau mot de passe d'un compte (10 caractères au moins) ; ferme ses sessions, ses clés API restent |
 | `DELETE /admin/collections/{id}` | supprime une collection **vide** (409 sinon) et les droits des groupes sur elle |
@@ -79,7 +80,8 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `GET /admin/access-log` | journal d'accès, réservé aux admins (voir « Journal d'accès ») |
 | `GET /admin/stats` | file d'attente en ce moment, durée de chaque étape des dernières questions (voir « Durée des étapes ») |
 | `GET /admin/monitoring/system` | supervision : GPU, processeur, mémoire, modèles chargés (GPU ou processeur), services, alertes (voir « Supervision ») |
-| `GET /admin/monitoring/questions?hours=24` | supervision : questions, échecs, durées par période et par étape, par mode et par utilisateur, erreurs, tentatives interdites |
+| `GET /admin/monitoring/questions?hours=24` | supervision : questions, échecs, durées par période et par étape, par mode et par utilisateur, erreurs, tentatives interdites, réponses signalées |
+| `POST /admin/evaluations` / `GET /admin/evaluations` | mesures chiffrées d'un passage du jeu d'évaluation (`eval_ask.py --publish`) : rappel, précision, MRR, réponses correctes… ; les dernières |
 | `GET /admin/semantic` | couche sémantique : tables et colonnes de la base métier (descriptions d'origine et effectives), synonymes, indicateurs, jointures, règles (voir « Couche sémantique ») |
 | `PUT /admin/semantic/descriptions` | description d'une table (`column` vide) ou d'une colonne ; `description` vide : retour à celle de la base |
 | `POST /admin/semantic/entries` / `PUT …/{id}` / `DELETE …/{id}` | entrée de la couche sémantique (`kind` : `synonym`, `metric`, `join`, `rule` ; `term`, `definition`, `tables`) |
@@ -385,7 +387,18 @@ bilan des questions ([Dashboard.tsx](web/src/Dashboard.tsx), [app/monitoring.py]
   services, file d'attente, état des documents ; courbes des 5 dernières minutes ;
 - **questions** (24 h, 7 jours, 30 jours) : nombre, échecs, annulées, durée médiane et p95,
   premier mot, tokens ; questions par période et durée des réponses ; temps de chaque étape ;
-  par mode et par utilisateur ; dernières erreurs ; tentatives interdites avec l'identifiant.
+  par mode et par utilisateur ; dernières erreurs ; tentatives interdites avec l'identifiant ;
+- **qualité des réponses** : rappel, précision, MRR et réponses justes des derniers passages
+  du jeu d'évaluation (publiés par `eval_ask.py --publish`, voir « Qualité des réponses ») ;
+  réponses signalées comme incorrectes, avec la question, la réponse et le commentaire.
+
+**Réponses signalées.** Sous chaque réponse, « Signaler une réponse incorrecte » ouvre un
+commentaire facultatif. Une réponse non signalée est considérée comme bonne (pas de vote
+positif). Seul celui qui a posé la question peut signaler sa réponse (Row-Level Security). En
+signalant, il partage la question et la réponse avec les admins (l'interface le dit) : elles
+sont copiées dans `answer_reports` ([018_answer_reports.sql](api/app/migrations/018_answer_reports.sql))
+et restent lisibles si la conversation est supprimée. C'est la seule exception à la règle
+« jamais le texte » de la supervision.
 
 Les mesures de chaque question sont gardées dans `question_stats`
 ([013_monitoring.sql](api/app/migrations/013_monitoring.sql)) : issue, mode, modèle, durées
@@ -848,6 +861,25 @@ recalculées avec le fichier de questions actuel, verdicts du juge conservés). 
 `--no-judge` (recherche seulement), `--keep` (garder les conversations créées, supprimées
 sinon). Juge vérifié sur 7 cas types (correct, partiel, faux, refus) : 7/7 avec chacun des
 deux modèles. Garder le même juge pour comparer des modèles.
+
+**Rappel, précision, MRR** (recherche seulement, sur les k extraits envoyés au modèle,
+`ASK_TOP_K`) : ce qui est attendu, ce sont les pages de la question (dans ses documents) quand
+le jeu en donne, sinon ses documents.
+- rappel@k : part des pages (sinon des documents) attendues présentes parmi les extraits ; c'est
+  la mesure qui compte le plus : un passage absent, le modèle ne peut pas l'utiliser ;
+- précision@k : part des extraits qui viennent d'une page (sinon d'un document) attendue ;
+  basse par construction (une réponse tient souvent sur une ou deux pages, k = 6) : elle sert
+  à comparer des réglages (`ASK_TOP_K`, découpage, reranking), pas dans l'absolu ;
+- MRR : moyenne de 1 / rang du premier bon extrait (1 : toujours en tête).
+Questions hors documents et questions sans document ni page attendus : non comptées.
+
+`--publish` envoie ces mesures chiffrées (jamais les questions ni les réponses) à la
+supervision, avec la clé d'un compte admin ; avec `--report`, publie des résultats déjà
+enregistrés :
+
+```bash
+RAG_TOKEN=rag_k_<admin> python scripts/eval_ask.py --url https://<machine-hôte> --publish
+```
 
 ### Qualité du SQL généré
 

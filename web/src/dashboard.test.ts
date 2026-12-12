@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { niceTicks } from "./chartKit";
-import { fillSeries } from "./Dashboard";
+import { fillSeries, percent, reportRate } from "./Dashboard";
 import type { QuestionsReport } from "./types";
 
 const report = (series: QuestionsReport["series"], since: string) =>
@@ -30,5 +30,16 @@ describe("niceTicks", () => {
     expect(niceTicks(7)).toEqual([0, 2, 4, 6, 8]);
     expect(niceTicks(1)).toEqual([0, 0.25, 0.5, 0.75, 1]);
     expect(niceTicks(0)).toEqual([0, 1]);
+  });
+});
+
+describe("qualité des réponses", () => {
+  it("parts en pourcentage, non mesuré en tiret", () => {
+    expect(percent(0.9)).toBe("90 %");
+    expect(percent(null)).toBe("—");
+  });
+  it("part des réponses signalées, rien sans réponse", () => {
+    expect(reportRate(1, 40)).toBe("2,5 % des réponses");
+    expect(reportRate(0, 0)).toBeUndefined();
   });
 });

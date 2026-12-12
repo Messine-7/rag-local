@@ -5,6 +5,7 @@
 import { SseParser, type SseEvent } from "./sse";
 import type {
   AdminCollection,
+  AnswerReport,
   AdminUser,
   AskMode,
   BackupRun,
@@ -12,6 +13,7 @@ import type {
   ConversationDetail,
   ConversationSummary,
   DocumentInfo,
+  Evaluation,
   Group,
   IngestChoice,
   QuestionsReport,
@@ -83,6 +85,16 @@ export const getConversation = (id: number) =>
 export const deleteConversation = (id: number) =>
   request<void>(`/conversations/${id}`, { method: "DELETE" });
 
+/** Signale une de ses réponses comme incorrecte (à nouveau : remplace le commentaire). */
+export const reportAnswer = (messageId: number, comment: string) =>
+  request<AnswerReport & { message_id: number }>(`/messages/${messageId}/report`, {
+    method: "PUT",
+    body: JSON.stringify({ comment }),
+  });
+
+export const withdrawReport = (messageId: number) =>
+  request<void>(`/messages/${messageId}/report`, { method: "DELETE" });
+
 export const listCollections = () => request<Collection[]>("/collections");
 
 export const getDocument = (id: number) => request<DocumentInfo>(`/documents/${id}`);
@@ -131,6 +143,9 @@ export const getSystem = (signal?: AbortSignal) =>
 
 export const getQuestionsReport = (hours: number, signal?: AbortSignal) =>
   request<QuestionsReport>(`/admin/monitoring/questions?hours=${hours}`, { signal });
+
+export const getEvaluations = (signal?: AbortSignal) =>
+  request<Evaluation[]>("/admin/evaluations?limit=20", { signal });
 
 // --- Administration (phase 8.2) et sauvegardes (phase 8.3), admins ---------------------
 

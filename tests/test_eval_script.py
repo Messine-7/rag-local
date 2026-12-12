@@ -232,3 +232,71 @@ def test_same_pdf_under_slightly_different_names():
         assert eval_ask.retrieval_rank([{"n": 1, "filename": sent, "page": 1}], expected) == 1
     other = [{"n": 1, "filename": "3_EID_Référentiel_Annexe.pdf", "page": 1}]
     assert eval_ask.retrieval_rank(other, expected) is None
+
+
+def _turn(**fields):
+    base = {"question": "q ?", "documents": (), "pages": (), "facts": (), "answerable": True}
+    return eval_ask.Turn(**{**base, "collections": None, **fields})
+
+
+def test_recall_precision_and_reciprocal_rank():
+    extracts = [
+        {"n": 1, "filename": "autre.pdf", "page": 12},  # bonne page, mauvais document
+        {"n": 2, "filename": "Rapport-Alpha.pdf", "page": 12},
+        {"n": 3, "filename": "rapport-alpha.pdf", "page": 13},
+        {"n": 4, "filename": "rapport-beta.pdf", "page": 1},
+    ]
+    # Pages données : mesure à la page, dans les documents attendus
+    scores = eval_ask.retrieval_scores(
+        extracts, _turn(documents=("rapport-alpha.pdf",), pages=(12, 40))
+    )
+    assert scores == {"k": 4, "recall": 0.5, "precision": 0.25, "rr": 0.5}
+    # Sans page : au document ; chaque document attendu compte pour le rappel
+    docs = ("rapport-alpha.pdf", "rapport-beta.pdf", "absent.pdf")
+    scores = eval_ask.retrieval_scores(extracts, _turn(documents=docs))
+    assert scores == {"k": 4, "recall": 2 / 3, "precision": 0.75, "rr": 0.5}
+    # Aucun extrait : rappel 0, précision non mesurée
+    assert eval_ask.retrieval_scores([], _turn(documents=docs)) == {
+        "k": 0,
+        "recall": 0.0,
+        "precision": None,
+        "rr": 0.0,
+    }
+    # Rien à mesurer : hors documents, ou rien d'attendu côté recherche
+    assert eval_ask.retrieval_scores(extracts, _turn(answerable=False)) is None
+    assert eval_ask.retrieval_scores(extracts, _turn(facts=("x",))) is None
+
+
+def test_metrics_summary_and_publish():
+    api = FakeApi()
+    cases = eval_ask.load_cases(QUESTIONS)
+    rows = []
+    for case in cases:
+        rows += eval_ask.ask_case(api, case, "gemma4:12b", keep=False)
+    eval_ask.judge_rows(api, cases, rows, None)
+    metrics = eval_ask.metrics(cases, rows)
+    # roi : alpha 2e sur 2 extraits ; suite : beta absent
+    assert metrics["recall"] == 0.5
+    assert metrics["precision"] == 0.25
+    assert metrics["mrr"] == 0.25
+    assert metrics["k"] == 2
+    assert (metrics["questions"], metrics["errors"], metrics["retrieval_cases"]) == (2, 1, 2)
+    assert metrics["correct"] == 1.0 and metrics["refusal_ok"] is None
+    summary = eval_ask.summarize(cases, rows)
+    assert summary["Rappel@2 (pages, sinon documents)"] == "50 %"
+    assert summary["Précision@2"] == "25 %"
+    assert summary["MRR (1 / rang du premier bon extrait)"] == "0.25"
+
+    eval_ask.publish(api, cases, rows, "questions.toml", "mistral")
+    [(method, path, body)] = [c for c in api.calls if c[1] == "/admin/evaluations"]
+    assert method == "POST"
+    assert body == {
+        "model": "gemma4:12b",
+        "questions": "questions.toml",
+        "judge": "mistral",
+        "metrics": metrics,
+    }
+    # Le corps est accepté tel quel par l'API (mêmes champs, mêmes bornes)
+    from app.routes_quality import EvaluationIn
+
+    EvaluationIn(**body)

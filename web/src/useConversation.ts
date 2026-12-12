@@ -30,6 +30,8 @@ function fromStored(m: StoredMessage): ChatMessage {
     sql: m.sql,
     searchQuery: m.search_query,
     latencyMs: m.latency_ms,
+    messageId: m.role === "assistant" ? m.id : null,
+    report: m.report ?? null,
   };
 }
 
@@ -113,7 +115,11 @@ export function useConversation({
           update(answerKey, (m) => ({ content: m.content + payload.text }));
         } else if (name === "done") {
           complete = true;
-          update(answerKey, () => ({ pending: false, latencyMs: payload.latency_ms }));
+          update(answerKey, () => ({
+            pending: false,
+            latencyMs: payload.latency_ms,
+            messageId: payload.message_id ?? null,
+          }));
         } else if (name === "error") {
           update(answerKey, () => ({ pending: false, queue: null, error: payload.detail }));
         }

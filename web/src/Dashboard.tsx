@@ -1,16 +1,18 @@
 // Supervision (phase 8.4, admins) : état du système en direct (GPU, processeur, mémoire,
 // modèles chargés et leur place GPU / processeur, services, file d'attente), bilan des
 // questions sur une période (nombre, échecs, durées, étapes, modes, utilisateurs), dernières
-// erreurs et tentatives interdites avec l'identifiant de leur auteur.
+// erreurs et tentatives interdites avec l'identifiant de leur auteur ; qualité des réponses :
+// rappel, précision et réponses justes du jeu d'évaluation (scripts/eval_ask.py --publish),
+// et réponses signalées comme incorrectes par les utilisateurs.
 //
 // État du système : relu toutes les 5 s ; les courbes « en direct » gardent les 5 dernières
 // minutes dans le navigateur. Bilan des questions : relu toutes les 30 s.
 
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { ApiError, getQuestionsReport, getSystem } from "./api";
+import { ApiError, getEvaluations, getQuestionsReport, getSystem } from "./api";
 import { Legend, type Tip, Tooltip, niceTicks, useWidth } from "./chartKit";
 import Hologramme from "./Hologramme";
-import type { Alert, QuestionsReport, SeriesPoint, SystemSnapshot } from "./types";
+import type { Alert, Evaluation, QuestionsReport, SeriesPoint, SystemSnapshot } from "./types";
 
 const SYSTEM_EVERY_MS = 5000;
 const REPORT_EVERY_MS = 30000;
@@ -111,7 +113,15 @@ export function fillSeries(report: QuestionsReport, now = Date.now()): (SeriesPo
   return out;
 }
 
-// --- Petits composants --------------------------------------------------------------------
+/** Part (0 à 1) en pourcentage ; null : non mesuré. */
+export function percent(value: number | null | undefined): string {
+  return value === null || value === undefined ? "—" : `${fmt(100 * value)} %`;
+}
+
+/** Part des réponses signalées parmi les réponses réussies de la période. */
+export function reportRate(reported: number, answered: number): string | undefined {
+  return answered > 0 ? `${fmt((100 * reported) / answered, 1)} % des réponses` : undefined;
+}
 
 // --- Petits composants --------------------------------------------------------------------
 
@@ -428,6 +438,7 @@ export default function Dashboard({ onUnauthorized }: { onUnauthorized: () => vo
     vram: [],
   });
   const [showTable, setShowTable] = useState(false);
+  const [evaluations, setEvaluations] = useState<Evaluation[] | null>(null);
 
   const failed = useCallback(
     (e: unknown) => {
@@ -491,6 +502,13 @@ export default function Dashboard({ onUnauthorized }: { onUnauthorized: () => vo
       controller.abort();
     };
   }, [hours, failed]);
+
+  // Évaluations publiées : à l'ouverture (elles ne changent qu'à un nouveau passage du script)
+  useEffect(() => {
+    const controller = new AbortController();
+    getEvaluations(controller.signal).then(setEvaluations).catch(failed);
+    return () => controller.abort();
+  }, [failed]);
 
   const points = useMemo(() => (report ? fillSeries(report) : []), [report]);
   const steps = useMemo(
@@ -703,6 +721,7 @@ export default function Dashboard({ onUnauthorized }: { onUnauthorized: () => vo
           />
           <Stat label="annulées" value={nf.format(t.cancelled)} />
           <Stat label="tentatives signalées" value={nf.format(report.security.length)} sub={`${t.failed_logins} connexion(s) refusée(s)`} />
+          <Stat label="réponses signalées incorrectes" value={nf.format(t.reported)} sub={reportRate(t.reported, t.ok)} />
         </div>
       )}
 
@@ -837,6 +856,10 @@ export default function Dashboard({ onUnauthorized }: { onUnauthorized: () => vo
         </div>
       )}
 
+      <h2 className="dash-title">Qualité des réponses</h2>
+      <EvaluationCard evaluations={evaluations} />
+      {report && <ReportsCard report={report} />}
+
       {report && (
         <section className={report.security.length ? "dash-card wide dash-security" : "dash-card wide"}>
           <div className="dash-security-head">
@@ -925,5 +948,131 @@ export default function Dashboard({ onUnauthorized }: { onUnauthorized: () => vo
         </Card>
       )}
     </section>
+  );
+}
+
+// --- Qualité des réponses -----------------------------------------------------------------
+
+function EvaluationCard({ evaluations }: { evaluations: Evaluation[] | null }) {
+  const last = evaluations?.[0];
+  const k = last?.metrics.k != null ? `@${fmt(last.metrics.k)}` : "";
+  return (
+    <Card title="Jeu d'évaluation" wide>
+      <p className="dash-sub">
+        Mesuré par <code>scripts/eval_ask.py --publish</code> sur les questions du jeu, dont la
+        réponse et les pages sont connues (pas sur les vraies questions). Rappel : part des pages
+        attendues (sinon des documents) retrouvées parmi les k extraits envoyés au modèle.
+        Précision : part de ces extraits qui viennent d'une page attendue. MRR : 1 / rang du
+        premier bon extrait (1 : toujours en tête).
+      </p>
+      {evaluations === null ? (
+        <p className="muted">Chargement…</p>
+      ) : !last ? (
+        <p className="muted">
+          Aucune évaluation publiée : lancer <code>scripts/eval_ask.py --publish</code> avec la
+          clé d'un compte admin.
+        </p>
+      ) : (
+        <>
+          <div className="dash-stats">
+            <Stat label={`rappel${k}`} value={percent(last.metrics.recall)} sub={last.model} />
+            <Stat label={`précision${k}`} value={percent(last.metrics.precision)} />
+            <Stat label="MRR" value={fmt(last.metrics.mrr, 2)} />
+            <Stat
+              label="réponses correctes"
+              value={percent(last.metrics.correct)}
+              sub={last.metrics.correct_or_partial != null ? `${percent(last.metrics.correct_or_partial)} avec les partielles` : undefined}
+            />
+            <Stat label="refus corrects (hors documents)" value={percent(last.metrics.refusal_ok)} />
+          </div>
+          <div className="dash-table-wrap">
+            <table className="dash-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Modèle</th>
+                  <th className="num">Questions</th>
+                  <th className="num">Rappel</th>
+                  <th className="num">Précision</th>
+                  <th className="num">MRR</th>
+                  <th className="num">Correctes</th>
+                  <th className="num">Refus corrects</th>
+                  <th className="num">Médiane</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evaluations.map((e) => (
+                  <tr key={e.id}>
+                    <td>{dateTime(e.at)}</td>
+                    <td>{e.model}</td>
+                    <td className="num">{e.metrics.questions}</td>
+                    <td className="num">{percent(e.metrics.recall)}</td>
+                    <td className="num">{percent(e.metrics.precision)}</td>
+                    <td className="num">{fmt(e.metrics.mrr, 2)}</td>
+                    <td className="num">{percent(e.metrics.correct)}</td>
+                    <td className="num">{percent(e.metrics.refusal_ok)}</td>
+                    <td className="num">{e.metrics.latency_p50_s != null ? `${fmt(e.metrics.latency_p50_s, 1)} s` : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function ReportsCard({ report }: { report: QuestionsReport }) {
+  return (
+    <Card title="Réponses signalées incorrectes" wide>
+      <p className="dash-sub">
+        Signalées par l'utilisateur qui a posé la question ; une réponse non signalée est
+        considérée comme bonne. En signalant, il partage la question et la réponse avec les
+        admins.
+      </p>
+      {report.reports.length === 0 ? (
+        <p className="muted">Aucune sur la période.</p>
+      ) : (
+        <div className="dash-table-wrap">
+          <table className="dash-table dash-reports">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Identifiant</th>
+                <th>Question</th>
+                <th>Réponse</th>
+                <th>Commentaire</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.reports.map((r) => (
+                <tr key={r.id}>
+                  <td>{dateTime(r.at)}</td>
+                  <td>{r.username ?? "—"}</td>
+                  <td>{r.question || "—"}</td>
+                  <td>
+                    <details>
+                      <summary>
+                        {[r.mode && (MODE_LABEL[r.mode] ?? r.mode), r.model].filter(Boolean).join(" · ") || "Voir"}
+                      </summary>
+                      <p className="dash-answer">{r.answer}</p>
+                      {r.search_query && <p className="dash-sub">Recherche : « {r.search_query} »</p>}
+                      {r.citations && r.citations.length > 0 && (
+                        <p className="dash-sub">
+                          Extraits : {r.citations.map((c) => `[${c.n}] ${c.filename} p. ${c.page}`).join(" · ")}
+                        </p>
+                      )}
+                      {r.conversation_deleted && <p className="dash-sub">Conversation supprimée depuis.</p>}
+                    </details>
+                  </td>
+                  <td>{r.comment || <span className="muted">—</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

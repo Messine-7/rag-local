@@ -223,6 +223,11 @@ class ConversationOut(BaseModel):
     updated_at: datetime
 
 
+class MessageReport(BaseModel):
+    comment: str
+    at: datetime
+
+
 class MessageOut(BaseModel):
     id: int
     role: str
@@ -235,6 +240,7 @@ class MessageOut(BaseModel):
     search_query: str | None
     sql: SqlResult | None
     created_at: datetime
+    report: MessageReport | None = None  # signalée comme incorrecte par l'utilisateur
 
 
 class ConversationDetail(ConversationOut):

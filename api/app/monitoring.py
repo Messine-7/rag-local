@@ -6,7 +6,8 @@
   serveur de voix, base, file d'attente ; et les alertes qui en découlent.
 - questions_report : à partir de question_stats (migration 013) et du journal d'accès :
   nombre de questions, échecs, durées (médiane, p95) par période et par étape, par mode, par
-  utilisateur, dernières erreurs et tentatives interdites (avec l'identifiant).
+  utilisateur, dernières erreurs et tentatives interdites (avec l'identifiant) ; réponses
+  signalées comme incorrectes (migration 018, avec la question et la réponse).
 
 Lu par les admins seulement (GET /admin/monitoring…), sous Row-Level Security.
 """
@@ -22,6 +23,7 @@ import httpx
 import psycopg
 
 from app.config import Settings
+from app.quality import count_reports, recent_reports
 from app.voice import VOICE_HEALTH
 
 STARTED = time.time()
@@ -401,15 +403,21 @@ async def questions_report(conn: psycopg.AsyncConnection, hours: int) -> dict[st
         "SELECT count(*) AS n FROM access_log WHERE action = 'login_failed' AND at >= %(since)s",
         {"since": since},
     )
+    # Réponses signalées comme incorrectes (app.quality) : une réponse non signalée est
+    # considérée comme bonne. Seule exception au « métadonnées seulement » : question et
+    # réponse, partagées par l'utilisateur en signalant.
+    reported = await count_reports(conn, since)
+    reports = await recent_reports(conn, since)
     return {
         "hours": hours,
         "bucket": bucket,
         "since": since.isoformat(timespec="seconds"),
-        "totals": {**totals, "failed_logins": failed_logins["n"]},
+        "totals": {**totals, "failed_logins": failed_logins["n"], "reported": reported},
         "series": series,
         "steps": steps,
         "modes": modes,
         "users": users,
         "errors": errors,
         "security": security,
+        "reports": reports,
     }

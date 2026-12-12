@@ -57,6 +57,8 @@ class Message:
     search_query: str | None  # question reformulée pour la recherche (5.4)
     sql: dict[str, Any] | None  # mode sql (6.3) : requête exécutée et résultat
     created_at: datetime
+    # Réponse signalée comme incorrecte par l'utilisateur (app.quality) : comment, at
+    report: dict[str, Any] | None = None
 
 
 class UnknownConversation(Exception):
@@ -101,9 +103,11 @@ async def get_messages(
     """Messages dans l'ordre ; last : seulement les derniers (historique envoyé au modèle)."""
     async with conn.cursor(row_factory=class_row(Message)) as cur:
         await cur.execute(
-            "SELECT * FROM (SELECT id, role, content, model, citations, prompt_tokens,"
-            " completion_tokens, latency_ms, search_query, sql, created_at FROM messages"
-            " WHERE conversation_id = %s ORDER BY id DESC LIMIT %s) m ORDER BY id",
+            "SELECT * FROM (SELECT m.id, m.role, m.content, m.model, m.citations,"
+            " m.prompt_tokens, m.completion_tokens, m.latency_ms, m.search_query, m.sql,"
+            " m.created_at, (SELECT jsonb_build_object('comment', r.comment, 'at', r.at)"
+            " FROM answer_reports r WHERE r.message_id = m.id) AS report FROM messages m"
+            " WHERE m.conversation_id = %s ORDER BY m.id DESC LIMIT %s) m ORDER BY id",
             (conversation_id, last),
         )
         return await cur.fetchall()

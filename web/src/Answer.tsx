@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { type FormEvent, useState } from "react";
+import { reportAnswer, withdrawReport } from "./api";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { imagesOf, type ResultImage } from "./images";
 import Hologramme from "./Hologramme";
 import SqlChart from "./SqlChart";
-import type { ChatMessage, Citation, SqlResult } from "./types";
+import type { AnswerReport, ChatMessage, Citation, SqlResult } from "./types";
 
 /** « [2] » ou « [1, 3] » dans la réponse → liens vers les sources, rendus en pastilles. */
 export function linkCitations(text: string): string {
@@ -104,7 +105,114 @@ export default function Answer({ message }: { message: ChatMessage }) {
             .join(" · ")}
         </p>
       )}
+      {!pending && content && message.messageId != null && (
+        <ReportAnswer messageId={message.messageId} initial={message.report ?? null} />
+      )}
     </article>
+  );
+}
+
+/** Signaler une réponse incorrecte, avec un commentaire facultatif. Une réponse non
+ * signalée est considérée comme bonne : pas de vote positif. */
+function ReportAnswer({ messageId, initial }: { messageId: number; initial: AnswerReport | null }) {
+  const [report, setReport] = useState<AnswerReport | null>(initial);
+  const [editing, setEditing] = useState(false);
+  const [comment, setComment] = useState(initial?.comment ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const send = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      const saved = await reportAnswer(messageId, comment);
+      setReport({ comment: saved.comment, at: saved.at });
+      setComment(saved.comment);
+      setEditing(false);
+    });
+  };
+
+  const withdraw = () =>
+    void run(async () => {
+      await withdrawReport(messageId);
+      setReport(null);
+      setComment("");
+    });
+
+  if (editing) {
+    return (
+      <form className="report-form" onSubmit={send}>
+        <label htmlFor={`report-${messageId}`}>Qu'est-ce qui ne va pas ? (facultatif)</label>
+        <textarea
+          id={`report-${messageId}`}
+          rows={3}
+          maxLength={2000}
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          placeholder="Par exemple : le chiffre est faux, la bonne source est le contrat de 2025…"
+          autoFocus
+        />
+        <p className="muted small">
+          La question et cette réponse seront visibles des administrateurs, pour corriger le
+          problème.
+        </p>
+        {error && <p className="error small">{error}</p>}
+        <div className="report-actions">
+          <button type="submit" className="accent" disabled={busy}>
+            {report ? "Enregistrer" : "Signaler"}
+          </button>
+          <button
+            type="button"
+            className="link"
+            disabled={busy}
+            onClick={() => {
+              setEditing(false);
+              setComment(report?.comment ?? "");
+              setError(null);
+            }}
+          >
+            Annuler
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  if (report) {
+    return (
+      <div className="report-done" role="status">
+        <p className="small">
+          <span aria-hidden>⚑</span> Réponse signalée comme incorrecte
+          {report.comment && <> : « {report.comment} »</>}
+        </p>
+        <div className="report-actions">
+          <button className="link" disabled={busy} onClick={() => setEditing(true)}>
+            {report.comment ? "Modifier le commentaire" : "Ajouter un commentaire"}
+          </button>
+          <button className="link" disabled={busy} onClick={withdraw}>
+            Retirer le signalement
+          </button>
+        </div>
+        {error && <p className="error small">{error}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <button className="link report-open" onClick={() => setEditing(true)}>
+      Signaler une réponse incorrecte
+    </button>
   );
 }
 

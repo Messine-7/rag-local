@@ -13,8 +13,10 @@
 # Champs d'une question ([[case]]) :
 #   id          identifiant court (facultatif, sinon q1, q2…)
 #   question    la question, telle qu'un utilisateur la poserait
-#   documents   noms de fichiers (comme envoyés) dont un doit être parmi les extraits retrouvés
-#   pages       pages où se trouve la réponse (facultatif)
+#   documents   noms de fichiers (comme envoyés) attendus parmi les extraits retrouvés ; le
+#               rappel compte chacun (n'en mettre plusieurs que si la réponse les demande tous)
+#   pages       pages où se trouve la réponse (facultatif) ; données, le rappel et la précision
+#               se mesurent à la page, sinon au document
 #   facts       éléments que la réponse doit contenir, jugés par le modèle juge (même sens
 #               suffit) ; un élément par fait vérifiable
 #   answerable  false : la réponse n'est pas dans les documents (défaut : true)

@@ -723,6 +723,52 @@ span.cite {
   margin: 12px 0 0;
 }
 
+/* Signaler une réponse incorrecte (une réponse non signalée est considérée comme bonne) */
+.report-open,
+.report-actions button.link {
+  font-size: 13px;
+}
+
+.report-open {
+  margin-top: 8px;
+}
+
+.report-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 560px;
+  margin-top: 12px;
+}
+
+.report-form label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.report-form textarea {
+  font: inherit;
+  resize: vertical;
+}
+
+.report-form p,
+.report-done p {
+  margin: 0;
+}
+
+.report-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.report-done {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+
 /* Saisie : un logement creusé dans la matière */
 .composer {
   padding: 12px max(16px, calc((100% - 820px) / 2)) 24px;
@@ -1600,6 +1646,22 @@ span.cite {
 
 .dash-steps .bar .p50 {
   background: #257de0;
+}
+
+.dash-reports td {
+  vertical-align: top;
+  min-width: 140px;
+}
+
+.dash-reports summary {
+  cursor: pointer;
+  color: var(--texte-2);
+}
+
+.dash-answer {
+  margin: 6px 0;
+  white-space: pre-wrap;
+  max-width: 520px;
 }
 
 .dash-match {

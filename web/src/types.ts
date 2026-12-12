@@ -72,6 +72,13 @@ export interface StoredMessage {
   search_query: string | null;
   sql: SqlResult | null;
   created_at: string;
+  report?: AnswerReport | null; // réponse signalée comme incorrecte
+}
+
+/** Signalement d'une réponse incorrecte, par celui qui a posé la question */
+export interface AnswerReport {
+  comment: string;
+  at: string;
 }
 
 export interface ConversationDetail extends ConversationSummary {
@@ -120,6 +127,8 @@ export interface ChatMessage {
   queue?: { position: number; wait_s: number } | null; // en file d'attente
   security?: SecurityFlag | null; // tentative interdite : refusée et signalée
   error?: string | null;
+  messageId?: number | null; // réponse enregistrée : peut être signalée
+  report?: AnswerReport | null;
 }
 
 // --- Supervision (GET /admin/monitoring/…) ------------------------------------------------
@@ -218,6 +227,7 @@ export interface QuestionsReport {
     prompt_tokens: number;
     completion_tokens: number;
     failed_logins: number;
+    reported: number; // réponses signalées comme incorrectes sur la période
   };
   series: SeriesPoint[];
   steps: { step: string; count: number; p50_ms: number; p95_ms: number }[];
@@ -241,6 +251,49 @@ export interface QuestionsReport {
     total_ms: number | null;
   }[];
   security: SecurityEvent[];
+  reports: ReportedAnswer[];
+}
+
+/** Réponse signalée (GET /admin/monitoring/questions) : question et réponse partagées par
+ * l'utilisateur en signalant. */
+export interface ReportedAnswer {
+  id: number;
+  at: string;
+  username: string | null;
+  comment: string;
+  question: string;
+  answer: string;
+  model: string | null;
+  mode: string | null;
+  search_query: string | null;
+  citations: { n: number; filename: string; page: number }[] | null;
+  conversation_deleted: boolean;
+}
+
+/** Passage du jeu d'évaluation publié par scripts/eval_ask.py --publish ; parts de 0 à 1. */
+export interface Evaluation {
+  id: number;
+  at: string;
+  model: string;
+  questions: string;
+  judge: string;
+  metrics: {
+    questions: number;
+    errors: number;
+    k: number | null;
+    recall: number | null;
+    precision: number | null;
+    mrr: number | null;
+    hit_rate: number | null;
+    cites_expected: number | null;
+    correct: number | null;
+    correct_or_partial: number | null;
+    refusal_ok: number | null;
+    keywords: number | null;
+    latency_p50_s: number | null;
+    retrieval_cases: number | null;
+    judged_cases: number | null;
+  };
 }
 
 // --- Couche sémantique (GET /admin/semantic) ----------------------------------------------
