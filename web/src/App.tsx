@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, listCollections, listConversations, logout, me } from "./api";
+import { ApiError, listCollections, listConversations, logout, me, warmup } from "./api";
 import Administration from "./Administration";
 import Chat from "./Chat";
 import Dashboard from "./Dashboard";
@@ -87,6 +87,19 @@ export default function App() {
       .then(setCollections)
       .catch(() => setCollections([]));
   }, [user, refresh]);
+
+  // Modèles rechargés dès l'ouverture, et au retour sur l'onglet ou l'appli (téléphone) :
+  // ils sont déchargés après une heure sans question, et le rechargement peut dépasser une
+  // minute. L'API ignore les appels rapprochés ; un échec ne change rien à l'interface.
+  useEffect(() => {
+    if (!user) return;
+    const warm = () => {
+      if (document.visibilityState === "visible") warmup().catch(() => undefined);
+    };
+    warm();
+    document.addEventListener("visibilitychange", warm);
+    return () => document.removeEventListener("visibilitychange", warm);
+  }, [user]);
 
   const togglePanel = (open: boolean) => {
     setPanelOpen(open);

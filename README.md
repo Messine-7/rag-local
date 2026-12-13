@@ -66,6 +66,7 @@ sur le CPU (lent, plutôt pour de petits modèles).
 | `GET /documents` | documents des collections accessibles, et état de leur ingestion |
 | `GET /collections` | collections accessibles, avec son droit (`read` ou `write`) |
 | `POST /ask` | question sur les documents accessibles (`question`, `conversation_id`, `model`, `collections`, `stream`) ; réponse en SSE avec citations `[n]`. `mode: "sql"` : question sur la base métier, `"auto"` : le modèle choisit (voir « Base métier ») ; `voice: true` : réponse faite pour être lue à voix haute (voir « Mode vocal ») |
+| `POST /warmup` | charge en tâche de fond les modèles déchargés (réponse, embeddings, Whisper) ; appelé par l'interface à son ouverture et au retour sur l'onglet ; 202, `{"started"}` (une passe par minute au plus) |
 | `POST /voice/transcribe` | mode vocal : question enregistrée (multipart, champ `file` : webm, ogg, mp4, wav) → `{"text"}` |
 | `POST /voice/speak` | mode vocal : texte (`text`, une ou quelques phrases) → audio mp3 ; renvois `[n]` et Markdown retirés avant ; 204 s'il ne reste rien à lire |
 | `POST /ask/route` | source que le mode auto choisirait (`documents` ou `base`), sans répondre |

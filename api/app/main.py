@@ -3,6 +3,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
 import psycopg
 from fastapi import Depends, FastAPI
@@ -11,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg_pool import AsyncConnectionPool
 
 from app.auth import admin_user, current_user
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import check_api_connection, migrate, set_api_password
 from app.llm_queue import LLMQueue
 from app.metier import set_query_password
@@ -27,6 +28,7 @@ from app.routes_quality import admin_router as quality_admin_router
 from app.routes_quality import router as quality_router
 from app.routes_semantic import router as semantic_router
 from app.routes_voice import router as voice_router
+from app.warmup import WARMUP
 
 logging.basicConfig(level=logging.INFO)
 
@@ -90,6 +92,14 @@ if WEB_DIR.is_dir():
 @app.get("/", include_in_schema=False)
 async def root() -> RedirectResponse:
     return RedirectResponse("/rag/")
+
+
+@app.post("/warmup", status_code=202, dependencies=[Depends(current_user)])
+async def warmup(settings: Annotated[Settings, Depends(get_settings)]) -> dict[str, bool]:
+    """Charge en tâche de fond les modèles déchargés (réponse, embeddings, transcription),
+    appelé par l'interface à son ouverture : la première question n'attend pas le
+    rechargement. started : false si une passe tourne ou a tourné il y a moins d'une minute."""
+    return {"started": WARMUP.start(settings)}
 
 
 @app.get("/health")

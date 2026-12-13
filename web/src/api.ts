@@ -77,6 +77,9 @@ export const logout = () => request<void>("/auth/logout", { method: "POST" });
 
 export const me = () => request<User>("/auth/me");
 
+/** Demande le chargement des modèles déchargés (réponse, transcription), sans attendre. */
+export const warmup = () => request<{ started: boolean }>("/warmup", { method: "POST" });
+
 export const listConversations = () => request<ConversationSummary[]>("/conversations");
 
 export const getConversation = (id: number) =>
