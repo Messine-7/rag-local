@@ -65,6 +65,9 @@ class Settings:
     archivizai_user: str = "postgres"
     archivizai_password: str = ""
     archivizai_media_url: str = ""  # adresse des images (app.routes_archivizai) ; vide : sans
+    # Compte d'équipe Archivizai (is_staff, sans permission) : ses médias sont protégés
+    archivizai_media_email: str = ""
+    archivizai_media_password: str = ""
     sql_max_rows: int = 200  # lignes gardées d'un résultat
     sql_timeout_ms: int = 5000  # au-delà, Postgres annule la requête
     # Phase 6.3 : POST /ask en mode sql
@@ -182,6 +185,8 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         archivizai_user=env.get("ARCHIVIZAI_USER") or "postgres",
         archivizai_password=env.get("ARCHIVIZAI_PASSWORD", ""),
         archivizai_media_url=env.get("ARCHIVIZAI_MEDIA_URL", "").strip(),
+        archivizai_media_email=env.get("ARCHIVIZAI_MEDIA_EMAIL", "").strip(),
+        archivizai_media_password=env.get("ARCHIVIZAI_MEDIA_PASSWORD", ""),
         sql_max_rows=int(env.get("SQL_MAX_ROWS", "200")),
         sql_timeout_ms=int(env.get("SQL_TIMEOUT_MS", "5000")),
         sql_max_attempts=max(1, int(env.get("SQL_MAX_ATTEMPTS", "2"))),

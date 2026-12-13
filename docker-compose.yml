@@ -47,6 +47,9 @@ services:
       ARCHIVIZAI_DB: ${ARCHIVIZAI_DB:-archivizai}
       ARCHIVIZAI_USER: ${ARCHIVIZAI_USER:-postgres}
       ARCHIVIZAI_MEDIA_URL: ${ARCHIVIZAI_MEDIA_URL:-} # images ; vide = non affichées
+      # compte d'équipe Archivizai qui lit les images protégées (app.routes_archivizai)
+      ARCHIVIZAI_MEDIA_EMAIL: ${ARCHIVIZAI_MEDIA_EMAIL:-}
+      ARCHIVIZAI_MEDIA_PASSWORD: ${ARCHIVIZAI_MEDIA_PASSWORD:-}
       ARCHIVIZAI_PASSWORD: ${POSTGRES_PASSWORD_2:-}
       # File d'attente devant le serveur de modèles (phase 7.2) : autant de questions à la
       # fois qu'Ollama en traite (OLLAMA_NUM_PARALLEL), au-delà de LLM_MAX_QUEUE en attente : 503
