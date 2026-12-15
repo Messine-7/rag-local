@@ -3,7 +3,7 @@
 // une pile de cadres en haut à droite, qu'on ouvre ensemble (un seul cadre devant
 // l'hologramme) ou un par un, puis qu'on replie.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { imagesOf } from "./images";
 import { ApiError, transcribe } from "./api";
 import Answer from "./Answer";
@@ -205,7 +205,8 @@ export default function Voice(props: ConversationProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [cancel]);
 
-  useEffect(() => {
+  // Avant l'affichage, comme dans le chat : l'hologramme d'attente n'apparaît pas coupé
+  useLayoutEffect(() => {
     if (open === "all") panelEnd.current?.scrollIntoView({ block: "end" });
   }, [open, messages]);
 

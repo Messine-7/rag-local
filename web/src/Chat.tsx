@@ -1,4 +1,4 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import Answer from "./Answer";
 import type { AskMode } from "./types";
 import { type ConversationProps, useConversation } from "./useConversation";
@@ -16,7 +16,8 @@ export default function Chat(props: ConversationProps) {
   const [mode, setMode] = useState<AskMode>("auto");
   const end = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  // Avant l'affichage : sinon l'hologramme d'attente apparaît coupé le temps d'une image
+  useLayoutEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [messages]);
 
