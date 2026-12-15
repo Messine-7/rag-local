@@ -1,9 +1,9 @@
 """Préchargement des modèles à l'ouverture de l'interface (POST /warmup).
 
-Whisper est déchargé par speaches après une heure sans question (WHISPER__TTL), et les
-modèles d'Ollama après OLLAMA_KEEP_ALIVE. Le rechargement prend de quelques secondes à plus
-d'une minute quand la mémoire de WSL est pleine (70 s le 2026-12-13, au-delà du délai de la
-transcription) : l'interface demande donc le chargement dès qu'elle s'ouvre ou revient au
+Whisper n'est pas chargé au démarrage de speaches (il le reste ensuite : WHISPER__TTL=-1), et
+les modèles d'Ollama sont déchargés après OLLAMA_KEEP_ALIVE. Le chargement prend de quelques
+secondes à plus d'une minute quand la mémoire de WSL est pleine (70 s le 2026-12-13, au-delà
+du délai de la transcription) : l'interface le demande donc dès qu'elle s'ouvre ou revient au
 premier plan, pendant que l'utilisateur lit ou formule sa question.
 
 Chargement en tâche de fond, la route répond tout de suite. Rien n'est rechargé si le modèle
