@@ -127,6 +127,9 @@ services:
       OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-24h} # pas de rechargement entre deux questions
       OLLAMA_FLASH_ATTENTION: "1"
       OLLAMA_KV_CACHE_TYPE: q8_0 # cache de contexte en 8 bits : environ deux fois moins de mémoire
+      # Anciens contextes rangés en mémoire vive par llama-server (8 Go par défaut, en Mio) :
+      # 0 = désactivé. Ce rangement prenait jusqu'à 54 s avant un appel au modèle (2026-12-15).
+      LLAMA_ARG_CACHE_RAM: ${OLLAMA_CACHE_RAM_MIB:-0}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "ollama", "list"]
@@ -147,9 +150,9 @@ services:
       ENABLE_UI: "false" # pas d'interface Gradio : seulement l'API
       LOG_LEVEL: info
       # Whisper en int8 + float16 : environ 2 Go de VRAM pour large-v3 au lieu de 3,5 ;
-      # gardé chargé une heure après la dernière question (rechargement : quelques secondes)
+      # jamais déchargé (-1) : le recharger prenait 41 à 56 s (2026-12-15). Sinon, en secondes
       WHISPER__COMPUTE_TYPE: ${VOICE_WHISPER_COMPUTE_TYPE:-int8_float16}
-      WHISPER__TTL: ${VOICE_WHISPER_TTL:-3600}
+      WHISPER__TTL: ${VOICE_WHISPER_TTL:--1}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8000/health"]
