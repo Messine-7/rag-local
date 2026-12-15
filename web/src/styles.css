@@ -620,27 +620,15 @@ textarea::placeholder {
   }
 }
 
-.queue,
-.thinking {
+.queue {
   margin: 0;
   color: var(--texte-2);
 }
 
-/* Réflexion (file, aiguillage, recherche, SQL) : l'hologramme tourne jusqu'au premier mot */
-.reflexion {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.reflexion .holo {
-  flex: none;
-  width: 96px;
-}
-
-/* Attente dans le chat écrit : l'hologramme prend la place libre entre la question et la
-   saisie. Conversation longue : il garde au moins 60 % de la hauteur visible des messages
-   (cqh), donc toujours moins que la zone, et le défilement automatique le montre en entier. */
+/* Attente (file, aiguillage, recherche, SQL), dans le chat et les cadres du mode vocal :
+   l'hologramme tourne jusqu'au premier mot, dans la place libre sous la question.
+   Conversation longue : il garde au moins 60 % de la hauteur visible des messages (cqh), donc
+   toujours moins que la zone, et le défilement automatique le montre en entier. */
 .attente {
   flex: 1 0 auto;
   display: flex;
@@ -650,8 +638,11 @@ textarea::placeholder {
 .attente .reflexion {
   position: relative; /* retient le libellé .sr-only, sinon il allonge la page */
   flex: 1 0 auto;
+  display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: center;
+  gap: 16px;
   min-height: min(360px, 60cqh);
 }
 
@@ -1188,6 +1179,7 @@ span.cite {
 
 .voice-panel-body {
   flex: 1;
+  container-type: size; /* comme .messages : mesure de l'hologramme d'attente (cqh) */
   overflow-y: auto;
   padding: 8px 24px 24px;
   display: flex;
@@ -1199,6 +1191,11 @@ span.cite {
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+/* L'échange en attente prend la hauteur libre du cadre, pour l'hologramme */
+.voice-exchange:has(.attente) {
+  flex: 1 0 auto;
 }
 
 /* --- Téléphone : le volet passe par-dessus la conversation --------------------------------- */

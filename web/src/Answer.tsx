@@ -23,12 +23,12 @@ const MODE_LABEL: Record<string, string> = {
   blocked: "Refusée",
 };
 
-/** `chat` (chat écrit) : pendant l'attente, l'hologramme occupe la place libre sous la question,
- * sans texte visible. Sans lui (cadres du mode vocal), l'attente garde son libellé. */
-export default function Answer({ message, chat = false }: { message: ChatMessage; chat?: boolean }) {
+/** Pendant l'attente, l'hologramme occupe la place libre sous la question, sans texte visible
+ * (chat écrit et cadres du mode vocal). */
+export default function Answer({ message }: { message: ChatMessage }) {
   const [active, setActive] = useState<number | null>(null);
   const { content, pending, queue, error, citations, sql, security } = message;
-  const waiting = chat && pending && !content;
+  const waiting = pending && !content;
 
   return (
     <article className={waiting ? "answer attente" : "answer"} aria-busy={pending}>
@@ -43,23 +43,19 @@ export default function Answer({ message, chat = false }: { message: ChatMessage
           </p>
         </div>
       )}
-      {pending && !content && (
+      {waiting && (
         <div className="reflexion">
-          {waiting ? (
-            // Hologramme pose sa largeur (100 %) en style en ligne, plus fort que la feuille de
-            // style : c'est le cadre autour qui fixe la taille, le dessin s'y inscrit en entier
-            <div className="attente-holo">
-              <Hologramme carre fond={false} reflexion style={{ height: "100%" }} />
-            </div>
-          ) : (
-            <Hologramme carre fond={false} reflexion className="holo" />
-          )}
+          {/* Hologramme pose sa largeur (100 %) en style en ligne, plus fort que la feuille de
+              style : c'est le cadre autour qui fixe la taille, le dessin s'y inscrit en entier */}
+          <div className="attente-holo">
+            <Hologramme carre fond={false} reflexion style={{ height: "100%" }} />
+          </div>
           {queue ? (
             <p className="queue">
               En file d'attente : position {queue.position}, environ {Math.ceil(queue.wait_s)} s
             </p>
           ) : (
-            <p className={waiting ? "sr-only" : "muted thinking"}>Recherche en cours…</p>
+            <p className="sr-only">Recherche en cours…</p>
           )}
         </div>
       )}

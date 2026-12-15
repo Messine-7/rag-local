@@ -56,7 +56,7 @@ export default function Chat(props: ConversationProps) {
               {m.content}
             </div>
           ) : (
-            <Answer key={m.key} message={m} chat />
+            <Answer key={m.key} message={m} />
           ),
         )}
         <div ref={end} />
