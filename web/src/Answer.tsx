@@ -23,12 +23,15 @@ const MODE_LABEL: Record<string, string> = {
   blocked: "Refusée",
 };
 
-export default function Answer({ message }: { message: ChatMessage }) {
+/** `chat` (chat écrit) : pendant l'attente, l'hologramme occupe la place libre sous la question,
+ * sans texte visible. Sans lui (cadres du mode vocal), l'attente garde son libellé. */
+export default function Answer({ message, chat = false }: { message: ChatMessage; chat?: boolean }) {
   const [active, setActive] = useState<number | null>(null);
   const { content, pending, queue, error, citations, sql, security } = message;
+  const waiting = chat && pending && !content;
 
   return (
-    <article className="answer" aria-busy={pending}>
+    <article className={waiting ? "answer attente" : "answer"} aria-busy={pending}>
       {security && (
         <div className="security-notice" role="alert">
           <div className="holo">
@@ -42,13 +45,21 @@ export default function Answer({ message }: { message: ChatMessage }) {
       )}
       {pending && !content && (
         <div className="reflexion">
-          <Hologramme carre fond={false} reflexion className="holo" />
+          {waiting ? (
+            // Hologramme pose sa largeur (100 %) en style en ligne, plus fort que la feuille de
+            // style : c'est le cadre autour qui fixe la taille, le dessin s'y inscrit en entier
+            <div className="attente-holo">
+              <Hologramme carre fond={false} reflexion style={{ height: "100%" }} />
+            </div>
+          ) : (
+            <Hologramme carre fond={false} reflexion className="holo" />
+          )}
           {queue ? (
             <p className="queue">
               En file d'attente : position {queue.position}, environ {Math.ceil(queue.wait_s)} s
             </p>
           ) : (
-            <p className="muted thinking">Recherche en cours…</p>
+            <p className={waiting ? "sr-only" : "muted thinking"}>Recherche en cours…</p>
           )}
         </div>
       )}
